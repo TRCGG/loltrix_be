@@ -95,3 +95,26 @@ describe('후원 통지', () => {
     await expect(service.notifyDonation(donation)).resolves.toBeUndefined();
   });
 });
+
+describe('롤 계정 연동 통지', () => {
+  test('결과와 대상을 봇의 /post-riot-link로 보낸다', async () => {
+    await service.notifyRiotLink('verified', {
+      discordMemberId: '42',
+      riotName: 'Hide on bush',
+      riotTag: 'KR1',
+    });
+
+    expect(sentRequest()).toMatchObject({
+      url: 'http://127.0.0.1:19902/post-riot-link',
+      body: { result: 'verified', discordMemberId: '42', riotName: 'Hide on bush', riotTag: 'KR1' },
+    });
+  });
+
+  test('봇이 꺼져 있어도 throw하지 않는다', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+    await expect(
+      service.notifyRiotLink('expired', { discordMemberId: '42', riotName: 'a', riotTag: 'b' }),
+    ).resolves.toBeUndefined();
+  });
+});
