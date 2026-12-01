@@ -14,6 +14,8 @@ import { errorHandler } from './middlewares/errorHandler.js';
 import { notFoundHandler } from './middlewares/notFoundHandler.js';
 import apiRoutes from './routes/index.js';
 import { startTournamentPolling } from './jobs/tournamentPolling.job.js';
+import { startRiotLinkPolling } from './jobs/riotLinkPolling.job.js';
+import { startRiotRankRefresh } from './jobs/riotRankRefresh.job.js';
 
 // Define currentDirname for ES modules
 const currentFilename = fileURLToPath(import.meta.url);
@@ -90,11 +92,13 @@ app.listen(app.get('port'), () => {
   console.log(`Server running at http://localhost:${app.get('port')}`);
 });
 
-// 토너먼트코드 폴백 폴링 잡 — RIOT_API_KEY 있을 때만 기동(서버 기동은 깨지 않음).
+// Riot API를 쓰는 폴링 잡 — RIOT_API_KEY 있을 때만 기동(서버 기동은 깨지 않음).
 if (process.env.RIOT_API_KEY) {
   startTournamentPolling();
+  startRiotLinkPolling().catch((error) => console.error('[riotLinkPolling] 기동 실패', error));
+  startRiotRankRefresh().catch((error) => console.error('[riotRankRefresh] 기동 실패', error));
 } else {
-  console.warn('RIOT_API_KEY 미설정 — 토너먼트 폴링 잡을 시작하지 않습니다.');
+  console.warn('RIOT_API_KEY 미설정 — 토너먼트·롤 계정 연동·티어 갱신 잡을 시작하지 않습니다.');
 }
 
 export default app;

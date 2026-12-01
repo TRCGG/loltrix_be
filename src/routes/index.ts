@@ -21,6 +21,8 @@ import adminPostRoutes from './adminPost.routes.js';
 import adminUploadRoutes from './adminUpload.routes.js';
 import donationRoutes, { publicDonationRoutes } from './donation.routes.js';
 import adminDonationRoutes from './adminDonation.routes.js';
+import meRoutes from './me.routes.js';
+import adminRiotLinkRoutes from './adminRiotLink.routes.js';
 
 const router: Router = Router();
 
@@ -85,6 +87,10 @@ router.use('/admin/uploads', adminUploadRoutes);
 router.use('/donations', donationRoutes);
 
 router.use('/admin/donations', adminDonationRoutes);
+
+router.use('/me', meRoutes);
+
+router.use('/admin/riot-links', adminRiotLinkRoutes);
 
 // Test routes for error logging (개발 환경에서만)
 if (process.env.NODE_ENV === 'development') {

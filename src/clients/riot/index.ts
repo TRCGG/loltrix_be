@@ -11,3 +11,7 @@ export {
   getGamesByCode,
 } from './tournament.client.js';
 export { getMatch, getMatchTimeline } from './match.client.js';
+export { getAccountByRiotId } from './account.client.js';
+export { getSummonerByPuuid } from './summoner.client.js';
+export { getLeagueEntriesByPuuid } from './league.client.js';
+export { getPlayerChallenges } from './challenges.client.js';
