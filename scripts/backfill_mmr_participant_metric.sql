@@ -142,6 +142,7 @@ SELECT
      AND NOT (COALESCE(c.damage_to_champions,0) = 0 AND COALESCE(c.kills,0) + COALESCE(c.assists,0) = 0)) AS is_mmr_eligible,
   false AS is_deleted
 FROM calc c
-LEFT JOIN champion ch ON ch.champ_name_eng = c.skin
+-- SKIN은 대소문자가 섞여 온다(FiddleSticks). 적재 서비스와 같은 lower() 비교여야 결과가 같다.
+LEFT JOIN champion ch ON lower(ch.champ_name_eng) = lower(c.skin)
 -- player_code 해석 (puuid → 실제 계정 playerCode)
 LEFT JOIN riot_account ra ON ra.puuid = c.puuid;
