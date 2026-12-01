@@ -169,20 +169,21 @@ export class MatchParticipantService {
     // Zod를 사용하여 원본 데이터 검증
     const validatedData = MatchparticipantArraySchema.parse(rawData);
 
-    // 1. 필요한 모든 챔피언 영문 이름(d.SKIN)을 중복 없이 추출합니다.
-    const championEngNames = [...new Set(validatedData.map((d) => d.SKIN).filter(Boolean))];
+    // 리플 SKIN은 같은 챔피언도 대소문자가 섞여 온다(FiddleSticks / Fiddlesticks).
+    // 매칭에 실패하면 champion 조인에서 그 참가자가 통째로 빠지므로 소문자로 비교한다.
+    const championEngNames = [
+      ...new Set(validatedData.map((d) => d.SKIN.toLowerCase()).filter(Boolean)),
+    ];
 
-    // 2. 챔피언 영문, ID DB조회
     const championRecords = await executor
       .select({ id: champion.id, nameEng: champion.champNameEng })
       .from(champion)
-      .where(inArray(champion.champNameEng, championEngNames));
+      .where(inArray(sql`lower(${champion.champNameEng})`, championEngNames));
 
-    // 3. 챔피언 영문 이름을 Key, 챔피언 ID를 Value로 하는 Map
     const championNameIdMap = new Map<string, string>();
     championRecords.forEach((record) => {
       if (record.nameEng) {
-        championNameIdMap.set(record.nameEng, record.id);
+        championNameIdMap.set(record.nameEng.toLowerCase(), record.id);
       }
     });
 
@@ -193,7 +194,13 @@ export class MatchParticipantService {
     };
 
     const parsedMatchParticipants: InsertMatchParticipant[] = validatedData.map((d) => {
-      const championId = championNameIdMap.get(d.SKIN) || d.SKIN;
+      const mappedChampionId = championNameIdMap.get(d.SKIN.toLowerCase());
+      if (!mappedChampionId) {
+        console.error(
+          `[matchParticipant] champion 매칭 실패 SKIN=${d.SKIN} customMatchId=${customMatchId}`,
+        );
+      }
+      const championId = mappedChampionId || d.SKIN;
 
       const gameTeam = mapTeam(d.TEAM);
       const gameResult = mapResult(d.WIN);

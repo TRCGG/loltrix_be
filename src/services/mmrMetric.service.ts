@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { db, DbOrTx, TransactionType } from '../database/connectionPool.js';
 import { champion, mmrParticipantMetric, InsertMmrParticipantMetric } from '../database/schema.js';
 import { SystemError } from '../types/error.js';
@@ -145,7 +145,7 @@ export class MmrMetricService {
         guildId,
         season,
         gameType,
-        championId: championMap.get(p.SKIN ?? '') ?? null,
+        championId: championMap.get((p.SKIN ?? '').toLowerCase()) ?? null,
         gameTeam: mapTeam(p.TEAM),
         position: mapPosition(p.TEAM_POSITION),
         gameResult: p.WIN === 'Win' ? 1 : 0,
@@ -206,22 +206,27 @@ export class MmrMetricService {
 
   // ── private ──
 
-  /** SKIN(champ_name_eng) → champion.id Map. 매핑 실패 챔프는 Map에 없음 → 호출부에서 null */
+  /**
+   * 소문자 SKIN → champion.id Map. 매핑 실패 챔프는 Map에 없음 → 호출부에서 null.
+   * SKIN은 같은 챔피언도 대소문자가 섞여 온다(FiddleSticks). backfill SQL도 lower()로 맞춰야 결과가 같다.
+   */
   private async buildChampionMap(
     rawData: Array<Record<string, string | undefined>>,
     executor: DbOrTx = db,
   ): Promise<Map<string, string>> {
-    const skins = [...new Set(rawData.map((p) => p.SKIN).filter((s): s is string => !!s))];
+    const skins = [
+      ...new Set(rawData.map((p) => p.SKIN?.toLowerCase()).filter((s): s is string => !!s)),
+    ];
     if (skins.length === 0) return new Map();
 
     const records = await executor
       .select({ id: champion.id, nameEng: champion.champNameEng })
       .from(champion)
-      .where(inArray(champion.champNameEng, skins));
+      .where(inArray(sql`lower(${champion.champNameEng})`, skins));
 
     const map = new Map<string, string>();
     for (const r of records) {
-      if (r.nameEng) map.set(r.nameEng, r.id);
+      if (r.nameEng) map.set(r.nameEng.toLowerCase(), r.id);
     }
     return map;
   }
