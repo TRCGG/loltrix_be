@@ -1,14 +1,14 @@
 import { tournamentService } from './tournament.service.js';
+import { DonationRecord } from '../types/donation.js';
 
 /**
- * @desc 적재 성공 후 봇에게 "이 채널에 다음 코드를 게시하라"고 지시하는 fire-and-forget 통지 (TRC-226 단계 3).
+ * @desc 봇에게 무언가를 게시하라고 지시하는 fire-and-forget 통지.
  *
  * ⚠️ 불변식: 이 서비스는 **절대 throw하지 않는다**. 어떤 실패도 로그만 남기고 흡수한다.
- * 통지가 콜백 응답(200 ack)이나 폴링 루프를 깨면 안 되기 때문 — 호출부는 await하되 예외가 전파되지 않는다.
+ * 통지가 콜백 응답(200 ack)이나 폴링 루프, 후원 등록을 깨면 안 되기 때문 — 호출부가 await하든 안 하든 예외가 전파되지 않는다.
  *
- * 통신: POST {BOT_CALLBACK_URL}/post-next-code
+ * 통신: POST {BOT_CALLBACK_URL}{path}
  *  - 헤더 x-discord-bot: DISCORD_BOT_SECRET (봇→백엔드와 동일 시크릿 역방향 재사용)
- *  - 바디 { channelId, code }
  */
 const DEFAULT_BOT_CALLBACK_URL = 'http://127.0.0.1:19902';
 const NOTIFY_TIMEOUT_MS = 5000;
@@ -16,6 +16,36 @@ const NOTIFY_TIMEOUT_MS = 5000;
 export class BotNotifyService {
   private get callbackBaseUrl(): string {
     return process.env.BOT_CALLBACK_URL || DEFAULT_BOT_CALLBACK_URL;
+  }
+
+  private async send(path: string, body: unknown): Promise<void> {
+    const secret = process.env.DISCORD_BOT_SECRET;
+    if (!secret) {
+      console.warn(`[botNotify] DISCORD_BOT_SECRET 미설정 — 봇 통지(${path})를 생략합니다.`);
+      return;
+    }
+
+    const url = `${this.callbackBaseUrl}${path}`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), NOTIFY_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-discord-bot': secret,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        console.warn(`[botNotify] 봇 통지 실패 status=${response.status} url=${url}`);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   /**
@@ -28,37 +58,22 @@ export class BotNotifyService {
     try {
       const next = await tournamentService.getNextCode(guildId);
       if (!next) return; // 남은 코드 없음 — 통지 불필요.
-
-      const secret = process.env.DISCORD_BOT_SECRET;
-      if (!secret) {
-        console.warn('[botNotify] DISCORD_BOT_SECRET 미설정 — 봇 통지를 생략합니다.');
-        return;
-      }
-
-      const url = `${this.callbackBaseUrl}/post-next-code`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), NOTIFY_TIMEOUT_MS);
-
-      try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-discord-bot': secret,
-          },
-          body: JSON.stringify({ channelId, code: next.code }),
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          console.warn(`[botNotify] 봇 통지 실패 status=${response.status} url=${url}`);
-        }
-      } finally {
-        clearTimeout(timeoutId);
-      }
+      await this.send('/post-next-code', { channelId, code: next.code });
     } catch (error) {
       // fire-and-forget: 어떤 실패(네트워크·타임아웃·봇 다운 등)도 상위로 전파하지 않는다.
       console.error('[botNotify] 다음 코드 통지 중 오류(무시):', error);
+    }
+  }
+
+  /**
+   * @desc 새 후원을 봇의 /post-donation으로 보내 관리 채널에 승인 버튼 메시지를 올리게 한다.
+   * 게시 채널은 봇 설정이 정한다.
+   */
+  public async notifyDonation(donation: DonationRecord): Promise<void> {
+    try {
+      await this.send('/post-donation', donation);
+    } catch (error) {
+      console.error('[botNotify] 후원 통지 중 오류(무시):', error);
     }
   }
 }
