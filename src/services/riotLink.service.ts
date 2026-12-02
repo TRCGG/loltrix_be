@@ -6,11 +6,13 @@ import {
   discordMember,
   guild,
   guildMember,
+  matchParticipant,
   riotAccount,
   riotLink,
   riotLinkChallenge,
 } from '../database/schema.js';
 import {
+  getAccountByPuuid,
   getAccountByRiotId,
   getLeagueEntriesByPuuid,
   getPlayerChallenges,
@@ -48,6 +50,7 @@ import {
   RiotLinkPositions,
   RiotLinkView,
   RiotRank,
+  RiotRankView,
   SubAccountView,
 } from '../types/riotLink.js';
 
@@ -87,6 +90,10 @@ const sameRiotId = (riotName: string, riotTag: string) =>
     sql`lower(${riotAccount.riotNameTag}) = lower(${riotTag})`,
     eq(riotAccount.isDeleted, false),
   );
+
+/** 게임 시각은 저장하지 않아 리플 업로드 시각으로 본다. */
+const playedSince = (playerCode: AnyPgColumn | string, since: AnyPgColumn | Date, until?: Date) =>
+  sql`EXISTS (SELECT 1 FROM ${matchParticipant} WHERE ${matchParticipant.playerCode} = ${playerCode} AND ${matchParticipant.isDeleted} = false AND ${matchParticipant.createDate} > ${since}${until ? sql` AND ${matchParticipant.createDate} <= ${until}` : sql``})`;
 
 /**
  * 현재 아이콘과, 같은 계정에 걸린 다른 사람의 인증 아이콘을 뺀 기본 아이콘.
@@ -437,7 +444,7 @@ export class RiotLinkService {
   }
 
   /**
-   * 매일 한 번 연동된 계정의 티어를 갱신한다. 리플 검증과 같은 Riot 키 한도를 쓰므로 한 건씩 쉬어 가며,
+   * 매일 한 번 연동된 계정의 이름과 티어를 갱신한다. 리플 검증과 같은 Riot 키 한도를 쓰므로 한 건씩 쉬어 가며,
    * Riot이 막히면 멈춘다. 가장 오래 갱신 안 된 연동부터 돌아서 멈춰도 다음 날 이어진다.
    */
   public async refreshAllRanks(
@@ -446,7 +453,14 @@ export class RiotLinkService {
   ): Promise<{ updated: number; failed: number }> {
     const staleBefore = new Date(now().getTime() - RANK_REFRESH_MIN_AGE_MS);
     const links = await db
-      .select({ discordMemberId: riotLink.discordMemberId, apiPuuid: riotLink.apiPuuid })
+      .select({
+        discordMemberId: riotLink.discordMemberId,
+        apiPuuid: riotLink.apiPuuid,
+        riotName: riotLink.riotName,
+        riotNameTag: riotLink.riotNameTag,
+        verifiedDate: riotLink.verifiedDate,
+        rankUpdateDate: riotLink.rankUpdateDate,
+      })
       .from(riotLink)
       .where(or(isNull(riotLink.rankUpdateDate), lt(riotLink.rankUpdateDate, staleBefore)))
       .orderBy(sql`${riotLink.rankUpdateDate} ASC NULLS FIRST`);
@@ -458,6 +472,17 @@ export class RiotLinkService {
       // eslint-disable-next-line no-await-in-loop
       if (i > 0) await pause(RANK_REFRESH_PAUSE_MS);
       try {
+        // eslint-disable-next-line no-await-in-loop
+        const current = await getAccountByPuuid(link.apiPuuid, RANK_CALLER, RIOT_OPTIONS);
+        // Riot 문서상 이름이 빠질 수 있다.
+        const renamed =
+          current.gameName &&
+          current.tagLine &&
+          (current.gameName !== link.riotName || current.tagLine !== link.riotNameTag);
+        if (renamed) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.followRename(link, current);
+        }
         // eslint-disable-next-line no-await-in-loop
         const rank = await fetchRank(link.apiPuuid, RANK_CALLER, now());
         // eslint-disable-next-line no-await-in-loop
@@ -477,6 +502,66 @@ export class RiotLinkService {
       }
     }
     return { updated, failed };
+  }
+
+  /**
+   * 연동한 사람이 개명하면 연동 이름을 따라 바꾼다. riot_account는 이 사람 것이 확실한 행만 함께 바꾸고,
+   * 아니면 다음 리플이 고치게 둔다. 리플이 올라올 때 riot_account 이름은 실제 주인 이름으로 맞춰지므로,
+   * 인증 때부터 지난번 이름 확인(rank_update_date) 때까지 이 사람이 옛 이름을 쥐고 있던 동안 옛 이름 그대로
+   * 리플이 올라온 행이면 이 사람 것이다. 지난번 확인 뒤에 옛 이름이 된 행은 개명 뒤 그 이름을 가져간 남일 수 있다.
+   */
+  private async followRename(
+    link: {
+      discordMemberId: string;
+      apiPuuid: string;
+      riotName: string;
+      riotNameTag: string;
+      verifiedDate: Date;
+      rankUpdateDate: Date | null;
+    },
+    current: RiotAccountDto,
+  ): Promise<void> {
+    await db.transaction(async (tx) => {
+      const confirmedUntil = link.rankUpdateDate;
+      const owned = confirmedUntil
+        ? await tx
+            .select({ playerCode: riotAccount.playerCode })
+            .from(riotAccount)
+            .where(
+              and(
+                sameRiotId(link.riotName, link.riotNameTag),
+                lte(riotAccount.updateDate, confirmedUntil),
+                playedSince(riotAccount.playerCode, link.verifiedDate, confirmedUntil),
+              ),
+            )
+            .limit(2)
+        : [];
+      const playerCode = owned.length === 1 ? owned[0].playerCode : null;
+      // 확인 못 한 player_code는 그대로 둔다. 마이페이지가 이름이 어긋나면 다시 찾는다.
+      const [renamed] = await tx
+        .update(riotLink)
+        .set({
+          riotName: current.gameName,
+          riotNameTag: current.tagLine,
+          ...(playerCode ? { playerCode } : {}),
+        })
+        .where(
+          and(
+            eq(riotLink.discordMemberId, link.discordMemberId),
+            eq(riotLink.apiPuuid, link.apiPuuid),
+            eq(riotLink.riotName, link.riotName),
+            eq(riotLink.riotNameTag, link.riotNameTag),
+          ),
+        )
+        .returning({ discordMemberId: riotLink.discordMemberId });
+      if (!renamed || !playerCode) return;
+      await tx
+        .update(riotAccount)
+        .set({ riotName: current.gameName, riotNameTag: current.tagLine })
+        .where(
+          and(eq(riotAccount.playerCode, playerCode), sameRiotId(link.riotName, link.riotNameTag)),
+        );
+    });
   }
 
   /** 연동은 이미 끝났으므로 티어를 못 가져와도 실패시키지 않는다. 비워 두면 매일 갱신에서 채운다. */
@@ -613,6 +698,37 @@ export class RiotLinkService {
     });
   }
 
+  /**
+   * 전적 검색한 계정의 연동 티어. 이름이 같아도 남이 그 라이엇 ID를 다시 쓰는 중일 수 있어, 연동 인증 이후
+   * 그 계정으로 올라온 리플이 있을 때만 같은 사람으로 본다(리플이 riot_account 이름을 실제 주인 이름으로 맞춘다).
+   */
+  public async rankForAccount(account: {
+    playerCode: string;
+    riotName: string;
+    riotNameTag: string;
+  }): Promise<RiotRankView | null> {
+    const [rank] = await db
+      .select({
+        soloTier: riotLink.soloTier,
+        soloDivision: riotLink.soloDivision,
+        soloLp: riotLink.soloLp,
+        peakTier: riotLink.peakTier,
+        peakAchievedDate: riotLink.peakAchievedDate,
+        rankUpdateDate: riotLink.rankUpdateDate,
+      })
+      .from(riotLink)
+      .where(
+        and(
+          sql`lower(${riotLink.riotName}) = lower(${account.riotName})`,
+          sql`lower(${riotLink.riotNameTag}) = lower(${account.riotNameTag})`,
+          playedSince(account.playerCode, riotLink.verifiedDate),
+        ),
+      )
+      .orderBy(desc(riotLink.verifiedDate))
+      .limit(1);
+    return rank ?? null;
+  }
+
   public async profile(memberId: string): Promise<MyProfile> {
     // discord_member는 첫 웹 로그인 때 만들어지고 재로그인은 create_date를 건드리지 않아 사이트 가입일로 쓴다.
     const [member] = await db
@@ -656,10 +772,17 @@ export class RiotLinkService {
     }
     const found = await this.findPlayerCode(riotName, riotTag);
     if (found !== stored) {
+      // 그사이 매일 갱신이 개명을 따라 바꿨으면 옛 이름으로 찾은 값으로 덮지 않는다.
       await db
         .update(riotLink)
         .set({ playerCode: found })
-        .where(eq(riotLink.discordMemberId, memberId));
+        .where(
+          and(
+            eq(riotLink.discordMemberId, memberId),
+            eq(riotLink.riotName, riotName),
+            eq(riotLink.riotNameTag, riotTag),
+          ),
+        );
     }
     return found;
   }
