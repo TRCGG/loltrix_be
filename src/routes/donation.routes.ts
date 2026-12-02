@@ -12,6 +12,7 @@ import {
   DONATION_AMOUNT_MIN,
   DONATION_MESSAGE_MAX,
   DONATION_NAME_MAX,
+  DONATION_RECENT_PRESETS,
 } from '../types/donation.js';
 
 export const donationLimit = z
@@ -49,7 +50,10 @@ export const donationRankingSchema = z.object({
 });
 
 export const donationRecentSchema = z.object({
-  query: z.object({ limit: donationLimit.optional() }),
+  query: z.object({
+    limit: donationLimit.optional(),
+    datePreset: z.enum(DONATION_RECENT_PRESETS).optional(),
+  }),
 });
 
 /** 비로그인 공개 조회. 인증 체인보다 위에 단다. */
@@ -83,9 +87,10 @@ publicDonationRoutes.get(
   '/recent',
   /* #swagger.tags = ['Donation']
     #swagger.summary = '최근 후원 리스트'
-    #swagger.description = '세션 없이 승인된 후원을 후원 시각 최신순으로 조회합니다. 익명이면 displayName은 null입니다.'
+    #swagger.description = '세션 없이 승인된 후원을 후원 시각 최신순으로 조회합니다. datePreset=recent30이면 최근 30일 안에 후원한 것만 나옵니다(통계·리더보드의 datePreset과 같은 이름). 기간 안의 후원이 limit보다 적으면 그만큼만 나옵니다. 익명이면 displayName은 null입니다.'
     #swagger.security = []
     #swagger.parameters['limit'] = { in: 'query', type: 'integer', minimum: 1, maximum: 50, default: 10 }
+    #swagger.parameters['datePreset'] = { in: 'query', type: 'string', enum: ['recent30'], description: 'recent30=최근 30일 (생략하면 기간 제한 없음)' }
     #swagger.responses[200] = {
       description: '조회 성공',
       schema: {

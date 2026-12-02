@@ -9,7 +9,7 @@ import { DonationCreateInput, DonationRequestError } from '../types/donation.js'
 
 const create = jest.fn<(input: DonationCreateInput, memberId: string) => Promise<unknown>>();
 const ranking = jest.fn<(month: string, limit: number) => Promise<unknown>>();
-const recent = jest.fn<(limit: number) => Promise<unknown>>();
+const recent = jest.fn<(limit: number, datePreset?: string) => Promise<unknown>>();
 const listForAdmin = jest.fn<(status: string, limit: number) => Promise<unknown>>();
 const decide = jest.fn<(id: number, status: string, actor: string) => Promise<unknown>>();
 const getActiveRoles = jest.fn<(memberId: string) => Promise<{ role: string }[]>>();
@@ -122,9 +122,29 @@ describe('공개 조회', () => {
     const res = await send('GET', '/donations/recent');
 
     expect(res.status).toBe(200);
-    expect(recent).toHaveBeenCalledWith(10);
+    expect(recent).toHaveBeenCalledWith(10, undefined);
     expect(await res.json()).toMatchObject({ status: 'success', data: [{ id: 1 }] });
   });
+
+  test('datePreset=recent30이면 최근 30일로 좁히고, limit은 그대로 받는다', async () => {
+    recent.mockResolvedValue([{ id: 1 }]);
+
+    const res = await send('GET', '/donations/recent?limit=20&datePreset=recent30');
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: 'success', data: [{ id: 1 }] });
+    expect(recent).toHaveBeenCalledWith(20, 'recent30');
+  });
+
+  test.each(['limit=51', 'datePreset=recent', 'datePreset=season', 'datePreset=30'])(
+    '잘못된 최근 리스트 쿼리는 400: %s',
+    async (qs) => {
+      const res = await send('GET', `/donations/recent?${qs}`);
+
+      expect(res.status).toBe(400);
+      expect(recent).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('후원 등록', () => {
