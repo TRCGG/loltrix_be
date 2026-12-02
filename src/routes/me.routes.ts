@@ -75,7 +75,7 @@ router.get(
   '/profile',
   /* #swagger.tags = ['Me']
     #swagger.summary = '마이페이지'
-    #swagger.description = '사이트 가입일(joinDate, 첫 디스코드 로그인 시각), 연동한 라이엇 계정(이름·태그·포지션·인증 시각·티어), 그 계정에 클랜별로 묶인 부캐 목록입니다. 연동 전이면 riotLink는 null, subAccounts는 빈 배열이고 joinDate는 그대로 나옵니다. 리플 기록이 없는 계정은 부캐도 없습니다. 티어: soloTier·soloDivision·soloLp는 현 시즌 솔로랭크(배치 전이면 null, 마스터 이상은 soloDivision null), peakTier·peakAchievedDate는 역대 최고 솔로랭크 티어와 달성 시각(LP 없음, 2022년 5월 이후 기록, 화면에는 연도만 표시 권장)입니다. 인증 때와 매일 오전 8시(KST)에 갱신되며 rankUpdateDate가 null이면 아직 못 가져온 것입니다.'
+    #swagger.description = '사이트 가입일(joinDate, 첫 디스코드 로그인 시각), 연동한 라이엇 계정(이름·태그·포지션·인증 시각), 그 계정에 클랜별로 묶인 부캐 목록입니다. 연동 전이면 riotLink는 null, subAccounts는 빈 배열이고 joinDate는 그대로 나옵니다. 리플 기록이 없는 계정은 부캐도 없습니다.'
     #swagger.security = [{ "cookieAuth": [] }]
   */
   getMyProfile,
@@ -110,7 +110,7 @@ router.post(
   '/riot-link/verify',
   /* #swagger.tags = ['Me']
     #swagger.summary = '아이콘 확인 후 연동'
-    #swagger.description = '지정한 아이콘으로 바뀌었으면 연동을 확정하고 티어도 함께 가져옵니다(티어 조회가 실패해도 연동은 성공, 티어 필드는 profile과 같음). 내가 다른 계정을 연동해 두었다면 이 계정으로 바뀝니다. 화면을 닫아도 서버가 1분마다 확인해 연동되면 디스코드 DM으로 알립니다. 아이콘이 다르면 409(Riot 반영에 몇 분 걸릴 수 있어 잠시 후 다시), 그사이 다른 사람이 이 계정을 먼저 연동했으면 409, 인증 대기가 없거나 만료됐으면 404입니다.'
+    #swagger.description = '지정한 아이콘으로 바뀌었으면 연동을 확정합니다. 응답은 profile의 riotLink와 같은 모양입니다. 내가 다른 계정을 연동해 두었다면 이 계정으로 바뀝니다. 화면을 닫아도 서버가 1분마다 확인해 연동되면 디스코드 DM으로 알립니다. 아이콘이 다르면 409(Riot 반영에 몇 분 걸릴 수 있어 잠시 후 다시), 그사이 다른 사람이 이 계정을 먼저 연동했으면 409, 인증 대기가 없거나 만료됐으면 404입니다.'
     #swagger.security = [{ "cookieAuth": [] }]
   */
   verifyRiotLink,
