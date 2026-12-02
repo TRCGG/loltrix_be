@@ -294,6 +294,7 @@ export class RiotLinkService {
       mainPosition: input.mainPosition,
       subPositions: input.subPositions,
       iconId,
+      profileIconId: summoner.profileIconId,
       expiresDate: new Date(now.getTime() + CHALLENGE_TTL_MS),
       // complete()가 이 값으로 인증 행을 동등 비교해 잡는다. DB 기본값(µs)에 맡기면 JS Date(ms)와 달라져
       // 버튼 인증은 늘 404가 되고 백그라운드 확인도 영영 끝나지 않는다.
@@ -484,9 +485,12 @@ export class RiotLinkService {
           await this.followRename(link, current);
         }
         // eslint-disable-next-line no-await-in-loop
-        const rank = await fetchRank(link.apiPuuid, RANK_CALLER, now());
+        const [rank, summoner] = await Promise.all([
+          fetchRank(link.apiPuuid, RANK_CALLER, now()),
+          getSummonerByPuuid(link.apiPuuid, RANK_CALLER, RIOT_OPTIONS),
+        ]);
         // eslint-disable-next-line no-await-in-loop
-        await this.saveRank(link.discordMemberId, link.apiPuuid, rank);
+        await this.saveRank(link.discordMemberId, link.apiPuuid, rank, summoner.profileIconId);
         updated += 1;
         failStreak = 0;
       } catch (error) {
@@ -578,7 +582,13 @@ export class RiotLinkService {
     }
   }
 
-  private async saveRank(memberId: string, apiPuuid: string, rank: RiotRank): Promise<void> {
+  /** 인증 확인 때는 지정 아이콘으로 바뀌어 있으므로 profileIconId는 매일 갱신에서만 넘긴다. */
+  private async saveRank(
+    memberId: string,
+    apiPuuid: string,
+    rank: RiotRank,
+    profileIconId?: number,
+  ): Promise<void> {
     const { peakTier, peakAchievedDate, ...current } = rank;
     // 역대 최고는 내려가지 않는다. 도전과제를 못 읽었거나 늦게 반영돼도 저장된 더 높은 기록을 지킨다.
     const higher = sql`(${peakTier}::varchar IS NOT NULL AND (${riotLink.peakTier} IS NULL OR array_position(${LADDER_TIER_ARRAY}, ${peakTier}::varchar) < array_position(${LADDER_TIER_ARRAY}, ${riotLink.peakTier})))`;
@@ -587,6 +597,7 @@ export class RiotLinkService {
       .update(riotLink)
       .set({
         ...current,
+        ...(profileIconId === undefined ? {} : { profileIconId }),
         peakTier: sql`CASE WHEN ${higher} THEN ${peakTier}::varchar ELSE ${riotLink.peakTier} END`,
         peakAchievedDate: sql`CASE WHEN ${higher} THEN ${peakAchievedDate}::timestamptz ELSE ${riotLink.peakAchievedDate} END`,
         // update_date는 연동 정보가 바뀐 시각이다. 매일 갱신이 덮지 않게 둔다.
@@ -611,6 +622,7 @@ export class RiotLinkService {
       riotNameTag: challenge.riotNameTag,
       mainPosition: challenge.mainPosition,
       subPositions: challenge.subPositions,
+      profileIconId: challenge.profileIconId,
       verifiedDate: now,
     };
     try {
