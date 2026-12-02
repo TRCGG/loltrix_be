@@ -10,13 +10,19 @@ import {
   DonationRecentItem,
   DonationRecord,
   DonationRequestError,
+  DonationRecentPreset,
   DonationResponse,
   DonationStatus,
 } from '../types/donation.js';
 
 const DEFAULT_LIMIT = 10;
 
-type Query = { month?: string; limit?: number; status?: DonationStatus };
+type Query = {
+  month?: string;
+  limit?: number;
+  datePreset?: DonationRecentPreset;
+  status?: DonationStatus;
+};
 const query = (req: AuthRequest) => req.query as unknown as Query;
 
 // 프론트·봇은 에러 본문의 message를 읽는다. 오류 처리기의 ProblemDetails에는 message가 없다.
@@ -68,7 +74,7 @@ export const getDonationRanking = async (
 };
 
 /**
- * @desc 최근 후원 리스트 (승인된 후원만)
+ * @desc 최근 후원 리스트 (승인된 후원만, datePreset=recent30이면 최근 30일만)
  * @route GET /api/donations/recent
  * @access 비로그인 허용
  */
@@ -78,8 +84,8 @@ export const getRecentDonations = async (
   next: NextFunction,
 ) => {
   try {
-    const { limit = DEFAULT_LIMIT } = query(req);
-    const data = await donationService.recent(limit);
+    const { limit = DEFAULT_LIMIT, datePreset } = query(req);
+    const data = await donationService.recent(limit, datePreset);
     return res
       .status(200)
       .json({ status: 'success', message: 'Recent donations retrieved successfully', data });

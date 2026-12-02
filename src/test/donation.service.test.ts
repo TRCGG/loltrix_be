@@ -168,8 +168,18 @@ describe('조회', () => {
 
     const [list] = calls;
     expect(list.args.select[0]).not.toHaveProperty('depositorName');
-    expect(render(list.args.where[0]).params).toEqual(['confirmed']);
+    const where = render(list.args.where[0]);
+    expect(where.params).toEqual(['confirmed']);
+    expect(where.sql).not.toContain('INTERVAL');
     expect(list.args.limit).toEqual([5]);
+  });
+
+  test('recent30이면 최근 30일 후원만', async () => {
+    await service.recent(5, 'recent30');
+
+    const where = render(calls[0].args.where[0]);
+    expect(where.sql).toContain(`"donation"."create_date" >= NOW() - INTERVAL '30 days'`);
+    expect(where.params).toEqual(['confirmed']);
   });
 
   test('처리된 건의 관리 목록은 최근 순', async () => {
