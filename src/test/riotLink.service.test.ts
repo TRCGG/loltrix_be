@@ -261,7 +261,7 @@ describe('인증 시작', () => {
   const now = new Date('2026-12-02T00:00:00Z');
 
   test('만료된 인증을 치우고, 현재·남의 아이콘을 피해 10분 유효로 저장한다', async () => {
-    queue = [[], [], [{ iconId: 4 }, { iconId: 6 }]];
+    queue = [[], [], [], [{ iconId: 4 }, { iconId: 6 }]];
 
     const result = await service.createChallenge('u', input, now);
 
@@ -269,8 +269,12 @@ describe('인증 시작', () => {
     expect([...CHALLENGE_ICONS.keys()]).toContain(result.iconId);
     expect(result.iconName).toMatch(/ 아이콘$/);
     expect(result.expiresDate).toEqual(new Date('2026-12-02T00:10:00Z'));
-    const [linkedCheck, cleanup, taken, insert] = calls;
+    const [linkedCheck, previous, cleanup, taken, insert] = calls;
     expect(render(linkedCheck.args.where[0]).params).toEqual(['enc-puuid', 'u']);
+    expect(render(previous.args.where[0])).toMatchObject({
+      sql: '("riot_link_challenge"."discord_member_id" = $1 and "riot_link_challenge"."api_puuid" = $2)',
+      params: ['u', 'enc-puuid'],
+    });
     expect(cleanup.op).toBe('delete');
     expect(render(cleanup.args.where[0]).params).toEqual(['enc-puuid', now.toISOString()]);
     expect(render(taken.args.where[0]).sql).toContain(
@@ -299,7 +303,7 @@ describe('인증 시작', () => {
 
   test('계정 확인 캐시를 쓰지 않고 지금 아이콘을 다시 조회한다', async () => {
     await service.lookup('u', input);
-    queue = [[], [], []];
+    queue = [[], [], [], []];
 
     await service.createChallenge('u', input, now);
 
@@ -307,14 +311,30 @@ describe('인증 시작', () => {
   });
 
   test('남은 아이콘이 없으면 저장하지 않고 409', async () => {
-    queue = [[], [], [...CHALLENGE_ICONS.keys()].map((iconId) => ({ iconId }))];
+    queue = [[], [], [], [...CHALLENGE_ICONS.keys()].map((iconId) => ({ iconId }))];
 
     await expect(service.createChallenge('u', input, now)).rejects.toMatchObject({ status: 409 });
-    expect(calls.map((c) => c.op)).toEqual(['select', 'delete', 'select']);
+    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'delete', 'select']);
+  });
+
+  test('지난 인증 아이콘으로 바꿔 둔 채 다시 시작하면 지난번에 남긴 원래 아이콘을 이어받는다', async () => {
+    queue = [[], [{ iconId: 5, profileIconId: 1234 }], [], []];
+
+    await service.createChallenge('u', input, now);
+
+    expect(calls[4].args.values[0]).toMatchObject({ profileIconId: 1234 });
+  });
+
+  test('지난 인증 아이콘과 지금 아이콘이 다르면 지금 아이콘을 원래 아이콘으로 본다', async () => {
+    queue = [[], [{ iconId: 7, profileIconId: 1234 }], [], []];
+
+    await service.createChallenge('u', input, now);
+
+    expect(calls[4].args.values[0]).toMatchObject({ profileIconId: 5 });
   });
 
   test('동시에 같은 아이콘이 잡히면(유니크 위반) 409', async () => {
-    queue = [[], [], [], uniqueViolation()];
+    queue = [[], [], [], [], uniqueViolation()];
 
     await expect(service.createChallenge('u', input, now)).rejects.toMatchObject({
       status: 409,
@@ -343,6 +363,7 @@ describe('인증 확인', () => {
     mainPosition: 'MID',
     subPositions: ['TOP'],
     verifiedDate: now,
+    profileIconId: 12,
   };
 
   test('인증 대기가 없으면 제한도 쓰지 않고 Riot도 부르지 않고 404', async () => {
@@ -396,6 +417,7 @@ describe('인증 확인', () => {
       profileIconId: 12,
       verifiedDate: now,
     });
+    expect(txCalls[1].args.returning[0]).toMatchObject({ profileIconId: riotLink.profileIconId });
     const conflictSet = (txCalls[1].args.onConflictDoUpdate[0] as { set: Record<string, unknown> })
       .set;
     expect(render(conflictSet.playerCode).sql).toBe(
@@ -1010,6 +1032,7 @@ describe('마이페이지', () => {
     mainPosition: 'MID',
     subPositions: [],
     verifiedDate: new Date(),
+    profileIconId: 5,
   };
   const subs = [{ guildId: 'g1', guildName: '클랜', riotName: '부캐', riotTag: 'KR2' }];
   const joinDate = new Date('2026-01-05T03:00:00Z');
@@ -1041,6 +1064,7 @@ describe('마이페이지', () => {
     const result = await service.profile('u');
 
     expect(result).toEqual({ joinDate, riotLink: link, subAccounts: subs });
+    expect(calls[1].args.select[0]).toMatchObject({ profileIconId: riotLink.profileIconId });
     expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select', 'select']);
     const check = render(calls[2].args.where[0]);
     expect(check.sql).toContain('"riot_account"."player_code" = $1');
