@@ -836,25 +836,40 @@ describe('마이페이지', () => {
     verifiedDate: new Date(),
   };
   const subs = [{ guildId: 'g1', guildName: '클랜', riotName: '부캐', riotTag: 'KR2' }];
+  const joinDate = new Date('2026-01-05T03:00:00Z');
+  const member = [{ joinDate }];
 
-  test('연동 전이면 riotLink null', async () => {
-    queue = [[]];
+  test('연동 전이면 riotLink null, 가입일은 그대로 준다', async () => {
+    queue = [member, []];
 
-    await expect(service.profile('u')).resolves.toEqual({ riotLink: null, subAccounts: [] });
-    expect(calls).toHaveLength(1);
+    await expect(service.profile('u')).resolves.toEqual({
+      joinDate,
+      riotLink: null,
+      subAccounts: [],
+    });
+    expect(calls).toHaveLength(2);
+    const memberWhere = render(calls[0].args.where[0]);
+    expect(memberWhere.sql).toBe('"discord_member"."id" = $1');
+    expect(memberWhere.params).toEqual(['u']);
+  });
+
+  test('회원 행이 없으면 가입일 null', async () => {
+    queue = [[], []];
+
+    await expect(service.profile('u')).resolves.toMatchObject({ joinDate: null });
   });
 
   test('저장된 player_code가 아직 연동 이름과 맞으면 그대로 써서 가입 중인 부캐를 찾는다', async () => {
-    queue = [[{ ...link, playerCode: 'PLR_000001' }], [{ playerCode: 'PLR_000001' }], subs];
+    queue = [member, [{ ...link, playerCode: 'PLR_000001' }], [{ playerCode: 'PLR_000001' }], subs];
 
     const result = await service.profile('u');
 
-    expect(result).toEqual({ riotLink: link, subAccounts: subs });
-    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select']);
-    const check = render(calls[1].args.where[0]);
+    expect(result).toEqual({ joinDate, riotLink: link, subAccounts: subs });
+    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select', 'select']);
+    const check = render(calls[2].args.where[0]);
     expect(check.sql).toContain('"riot_account"."player_code" = $1');
     expect(check.params).toEqual(['PLR_000001', 'Hide on bush', 'KR1', false]);
-    const query = calls[2];
+    const query = calls[3];
     const where = render(query.args.where[0]);
     expect(where.sql).toBe(
       '("guild_member"."main_account" = $1 and "guild_member"."is_main" = $2 and "guild_member"."is_deleted" = $3 and "guild_member"."status" = $4)',
@@ -870,37 +885,52 @@ describe('마이페이지', () => {
   });
 
   test('저장된 player_code의 이름이 달라졌으면 다시 찾아 바꾼다(라이엇 ID 재사용 대비)', async () => {
-    queue = [[{ ...link, playerCode: 'PLR_OLD' }], [], [{ playerCode: 'PLR_NEW' }], [], subs];
+    queue = [
+      member,
+      [{ ...link, playerCode: 'PLR_OLD' }],
+      [],
+      [{ playerCode: 'PLR_NEW' }],
+      [],
+      subs,
+    ];
 
     const result = await service.profile('u');
 
     expect(result.subAccounts).toEqual(subs);
-    const update = calls[3];
+    const update = calls[4];
     expect(update.op).toBe('update');
     expect(update.args.set[0]).toEqual({ playerCode: 'PLR_NEW' });
-    expect(render(calls[4].args.where[0]).params[0]).toBe('PLR_NEW');
+    expect(render(calls[5].args.where[0]).params[0]).toBe('PLR_NEW');
   });
 
   test('다시 찾아도 없으면 비우고 부캐는 빈 배열', async () => {
-    queue = [[{ ...link, playerCode: 'PLR_OLD' }], [], [], []];
+    queue = [member, [{ ...link, playerCode: 'PLR_OLD' }], [], [], []];
 
-    await expect(service.profile('u')).resolves.toEqual({ riotLink: link, subAccounts: [] });
-    expect(calls[3].args.set[0]).toEqual({ playerCode: null });
+    await expect(service.profile('u')).resolves.toEqual({
+      joinDate,
+      riotLink: link,
+      subAccounts: [],
+    });
+    expect(calls[4].args.set[0]).toEqual({ playerCode: null });
   });
 
   test('비어 있다가 리플이 올라와 찾으면 채운다', async () => {
-    queue = [[{ ...link, playerCode: null }], [{ playerCode: 'PLR_000009' }], [], subs];
+    queue = [member, [{ ...link, playerCode: null }], [{ playerCode: 'PLR_000009' }], [], subs];
 
     const result = await service.profile('u');
 
     expect(result.subAccounts).toEqual(subs);
-    expect(calls[2].args.set[0]).toEqual({ playerCode: 'PLR_000009' });
+    expect(calls[3].args.set[0]).toEqual({ playerCode: 'PLR_000009' });
   });
 
   test('비어 있고 여전히 못 찾으면 저장하지 않는다', async () => {
-    queue = [[{ ...link, playerCode: null }], []];
+    queue = [member, [{ ...link, playerCode: null }], []];
 
-    await expect(service.profile('u')).resolves.toEqual({ riotLink: link, subAccounts: [] });
-    expect(calls.map((c) => c.op)).toEqual(['select', 'select']);
+    await expect(service.profile('u')).resolves.toEqual({
+      joinDate,
+      riotLink: link,
+      subAccounts: [],
+    });
+    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select']);
   });
 });

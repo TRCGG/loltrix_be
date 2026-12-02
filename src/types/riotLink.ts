@@ -130,6 +130,8 @@ export interface SubAccountView {
 }
 
 export interface MyProfile {
+  /** 사이트 가입일(첫 디스코드 로그인 시각). */
+  joinDate: Date | null;
   riotLink: RiotLinkView | null;
   subAccounts: SubAccountView[];
 }
