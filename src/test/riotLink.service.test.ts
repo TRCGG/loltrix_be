@@ -670,14 +670,15 @@ describe('티어', () => {
     createDate: new Date('2026-12-02T05:00:00Z'),
   };
 
-  test('인증에 성공하면 티어를 바로 저장해 함께 돌려준다. 역대 최고는 내려가지 않고 update_date는 그대로다', async () => {
-    const ranked = { riotName: 'Hide on bush', soloTier: 'MASTER' };
-    queue = [[pendingChallenge], [], [{ discordMemberId: 'u' }], [{ riotName: 'x' }], [], [ranked]];
+  test('인증에 성공하면 티어를 바로 저장한다(응답에는 싣지 않는다). 역대 최고는 내려가지 않고 update_date는 그대로다', async () => {
+    const linked = { riotName: 'Hide on bush', riotTag: 'KR1' };
+    queue = [[pendingChallenge], [], [{ discordMemberId: 'u' }], [linked], [], []];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
     getLeagueEntriesByPuuid.mockResolvedValue([solo('MASTER', 'I', 139)]);
     getPlayerChallenges.mockResolvedValue(ladder(1));
 
-    await expect(service.verify('u', now)).resolves.toEqual(ranked);
+    await expect(service.verify('u', now)).resolves.toEqual(linked);
+    expect(calls.find((c) => c.op === 'update')?.args.returning).toBeUndefined();
 
     const save = calls[calls.length - 1];
     expect(save.op).toBe('update');
