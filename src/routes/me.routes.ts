@@ -75,7 +75,7 @@ router.get(
   '/profile',
   /* #swagger.tags = ['Me']
     #swagger.summary = '마이페이지'
-    #swagger.description = '사이트 가입일(joinDate, 첫 디스코드 로그인 시각), 연동한 라이엇 계정(이름·태그·포지션·인증 시각), 그 계정에 클랜별로 묶인 부캐 목록입니다. 연동 전이면 riotLink는 null, subAccounts는 빈 배열이고 joinDate는 그대로 나옵니다. 리플 기록이 없는 계정은 부캐도 없습니다.'
+    #swagger.description = '사이트 가입일(joinDate, 첫 디스코드 로그인 시각), 연동한 라이엇 계정(이름·태그·포지션·인증 시각·프로필 아이콘), 그 계정에 클랜별로 묶인 부캐 목록입니다. 연동 전이면 riotLink는 null, subAccounts는 빈 배열이고 joinDate는 그대로 나옵니다. 리플 기록이 없는 계정은 부캐도 없습니다.'
     #swagger.security = [{ "cookieAuth": [] }]
   */
   getMyProfile,
