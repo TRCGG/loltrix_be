@@ -78,8 +78,8 @@ export const LADDER_TIERS = [
   'IRON',
 ] as const;
 
-/** 매일 갱신에서 연동 1건(Riot 3콜)마다 쉬는 시간. 리플 검증과 같은 키 한도(2분 100콜)의 60%만 쓴다. */
-export const RANK_REFRESH_PAUSE_MS = 6000;
+/** 매일 갱신에서 연동 1건(Riot 4콜)마다 쉬는 시간. 리플 검증과 같은 키 한도(2분 100콜)의 60%만 쓴다. */
+export const RANK_REFRESH_PAUSE_MS = 8000;
 export const RANK_REFRESH_MAX_FAIL_STREAK = 3;
 /** 이보다 최근에 갱신된 연동(예: 오늘 인증)은 매일 갱신에서 건너뛴다. */
 export const RANK_REFRESH_MIN_AGE_MS = 12 * 60 * 60 * 1000;

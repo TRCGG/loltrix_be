@@ -280,6 +280,8 @@ describe('인증 시작', () => {
       discordMemberId: 'u',
       apiPuuid: 'enc-puuid',
       iconId: result.iconId,
+      // 지정 아이콘으로 바꾸기 전 아이콘을 남겨 연동 때 옮긴다.
+      profileIconId: 5,
       mainPosition: 'MID',
       subPositions: ['TOP'],
     });
@@ -331,6 +333,7 @@ describe('인증 확인', () => {
     mainPosition: 'MID',
     subPositions: ['TOP'],
     iconId: 7,
+    profileIconId: 12,
     expiresDate: new Date('2026-12-02T00:10:00Z'),
     createDate: new Date('2026-12-02T00:00:00Z'),
   };
@@ -390,6 +393,7 @@ describe('인증 확인', () => {
       discordMemberId: 'u',
       apiPuuid: 'enc-puuid',
       playerCode: 'PLR_000001',
+      profileIconId: 12,
       verifiedDate: now,
     });
     const conflictSet = (txCalls[1].args.onConflictDoUpdate[0] as { set: Record<string, unknown> })
@@ -673,6 +677,7 @@ describe('티어', () => {
     mainPosition: 'MID',
     subPositions: [],
     iconId: 7,
+    profileIconId: 12,
     expiresDate: new Date('2026-12-02T05:10:00Z'),
     createDate: new Date('2026-12-02T05:00:00Z'),
   };
@@ -691,6 +696,8 @@ describe('티어', () => {
     expect(save.op).toBe('update');
     const set = save.args.set[0] as Record<string, unknown>;
     expect(set).toMatchObject({ soloTier: 'MASTER', soloDivision: null, soloLp: 139 });
+    // 인증 확인 때 아이콘은 지정 아이콘이라 프로필 아이콘으로 저장하지 않는다.
+    expect(set).not.toHaveProperty('profileIconId');
     const peak = render(set.peakTier);
     expect(peak.sql).toContain("array_position(ARRAY['CHALLENGER','GRANDMASTER'");
     expect(peak.sql).toContain('ELSE "riot_link"."peak_tier" END');
@@ -765,6 +772,11 @@ describe('티어', () => {
       maxRateLimitRetry: 0,
     });
     expect(pause).toHaveBeenCalledTimes(3);
+    expect(getSummonerByPuuid).toHaveBeenCalledWith('p-a', 'job.riotRankRefresh', {
+      maxRateLimitRetry: 0,
+    });
+    const save = calls.find((c) => c.op === 'update');
+    expect(save?.args.set[0]).toMatchObject({ soloTier: 'GOLD', profileIconId: 5 });
     const select = render(calls[0].args.where[0]);
     expect(select.sql).toBe(
       '("riot_link"."rank_update_date" is null or "riot_link"."rank_update_date" < $1)',

@@ -1015,6 +1015,7 @@ export const riotLink = pgTable(
     peakTier: varchar('peak_tier', { length: 16 }),
     peakAchievedDate: timestamp('peak_achieved_date', { withTimezone: true }),
     rankUpdateDate: timestamp('rank_update_date', { withTimezone: true }),
+    profileIconId: integer('profile_icon_id'),
     updateDate: timestamp('update_date', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -1035,6 +1036,7 @@ export const riotLinkChallenge = pgTable(
     mainPosition: varchar('main_position', { length: 8 }).notNull(),
     subPositions: varchar('sub_positions', { length: 8 }).array().notNull().default([]),
     iconId: integer('icon_id').notNull(),
+    profileIconId: integer('profile_icon_id'),
     expiresDate: timestamp('expires_date', { withTimezone: true }).notNull(),
     createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
   },

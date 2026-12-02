@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS riot_link (
   peak_tier          VARCHAR(16),
   peak_achieved_date TIMESTAMPTZ,
   rank_update_date   TIMESTAMPTZ,
+  -- 인증 확인 때는 지정 아이콘으로 바뀌어 있어, 인증 시작 때 아이콘을 넣고 매일 한 번 갱신한다.
+  profile_icon_id    INTEGER,
   update_date        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
@@ -33,6 +35,8 @@ CREATE TABLE IF NOT EXISTS riot_link_challenge (
   main_position      VARCHAR(8)    NOT NULL,
   sub_positions      VARCHAR(8)[]  NOT NULL DEFAULT '{}',
   icon_id            INTEGER       NOT NULL,
+  -- 지정 아이콘으로 바꾸기 전 프로필 아이콘. 연동되면 riot_link.profile_icon_id로 옮긴다.
+  profile_icon_id    INTEGER,
   expires_date       TIMESTAMPTZ   NOT NULL,
   create_date        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
