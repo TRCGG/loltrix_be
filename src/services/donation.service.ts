@@ -12,6 +12,7 @@ import {
   DonationRecord,
   DonationRequestError,
   DonationRecentItem,
+  DonationRecentPreset,
   DonationStatus,
 } from '../types/donation.js';
 
@@ -112,7 +113,10 @@ export class DonationService {
     return result.rows;
   }
 
-  public async recent(limit: number): Promise<DonationRecentItem[]> {
+  public async recent(
+    limit: number,
+    datePreset?: DonationRecentPreset,
+  ): Promise<DonationRecentItem[]> {
     return db
       .select({
         id: donation.id,
@@ -123,7 +127,14 @@ export class DonationService {
         createDate: donation.createDate,
       })
       .from(donation)
-      .where(eq(donation.status, 'confirmed'))
+      .where(
+        and(
+          eq(donation.status, 'confirmed'),
+          datePreset === 'recent30'
+            ? sql`${donation.createDate} >= NOW() - INTERVAL '30 days'`
+            : undefined,
+        ),
+      )
       .orderBy(desc(donation.createDate), desc(donation.id))
       .limit(limit);
   }
