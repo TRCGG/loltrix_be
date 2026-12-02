@@ -78,8 +78,8 @@ export const LADDER_TIERS = [
   'IRON',
 ] as const;
 
-/** 매일 티어 갱신에서 연동 1건(Riot 2콜)마다 쉬는 시간. 리플 검증과 같은 키 한도(2분 100콜)의 60%만 쓴다. */
-export const RANK_REFRESH_PAUSE_MS = 4000;
+/** 매일 갱신에서 연동 1건(Riot 3콜)마다 쉬는 시간. 리플 검증과 같은 키 한도(2분 100콜)의 60%만 쓴다. */
+export const RANK_REFRESH_PAUSE_MS = 6000;
 export const RANK_REFRESH_MAX_FAIL_STREAK = 3;
 /** 이보다 최근에 갱신된 연동(예: 오늘 인증)은 매일 갱신에서 건너뛴다. */
 export const RANK_REFRESH_MIN_AGE_MS = 12 * 60 * 60 * 1000;
@@ -94,6 +94,17 @@ export interface RiotRank {
   /** 화면에는 연도만 보여 준다. */
   peakAchievedDate: Date | null;
   rankUpdateDate: Date;
+}
+
+/** 내전 전적 검색에 싣는 연동 계정의 티어. */
+export interface RiotRankView {
+  soloTier: string | null;
+  soloDivision: string | null;
+  soloLp: number | null;
+  peakTier: string | null;
+  peakAchievedDate: Date | null;
+  /** null이면 아직 티어를 못 가져왔다(인증 직후 Riot 오류 등). 다음 매일 갱신에서 채운다. */
+  rankUpdateDate: Date | null;
 }
 
 export interface RiotLinkView {

@@ -12,6 +12,7 @@ import {
 import { matchParticipantService } from '../services/matchParticipant.service.js';
 import { guildMemberService } from '../services/guildMember.service.js';
 import { systemConfigService } from '../services/systemConfig.service.js';
+import { riotLinkService } from '../services/riotLink.service.js';
 import { AuthRequest } from '../middlewares/authHandler.js';
 import { scopeFromQuery } from '../types/matchScope.js';
 
@@ -142,11 +143,16 @@ export const getMatchDashboard = async (
     const { playerCode } = members[0];
     const scope = scopeFromQuery(req.query);
 
-    const [monthRecord, lineRecord, { mostPicks }, synergy] = await Promise.all([
+    const [monthRecord, lineRecord, { mostPicks }, synergy, rank] = await Promise.all([
       matchParticipantService.getRecentMonthRecord(playerCode, guildId, scope),
       matchParticipantService.getLineRecord(playerCode, lolSeason, guildId, scope),
       matchParticipantService.getMostPicks(playerCode, lolSeason, guildId, 1, 10, undefined, scope),
       matchParticipantService.getSynergisticTeammates(playerCode, lolSeason, guildId, scope),
+      // 티어는 부가 정보라 실패해도 전적은 보여 준다.
+      riotLinkService.rankForAccount(members[0]).catch((error) => {
+        console.error('Error retrieving riot link rank for dashboard:', error);
+        return null;
+      }),
     ]);
 
     return res.status(200).json({
@@ -158,6 +164,7 @@ export const getMatchDashboard = async (
         lines: lineRecord,
         mostPicks,
         synergy,
+        rank,
       },
     });
   } catch (error) {
