@@ -57,6 +57,8 @@ jest.unstable_mockModule('../database/connectionPool.js', () => ({
 
 const getAccountByRiotId =
   jest.fn<(name: string, tag: string, caller: string, options: unknown) => Promise<unknown>>();
+const getAccountByPuuid =
+  jest.fn<(puuid: string, caller: string, options: unknown) => Promise<unknown>>();
 const getSummonerByPuuid =
   jest.fn<(puuid: string, caller: string, options: unknown) => Promise<unknown>>();
 const getLeagueEntriesByPuuid =
@@ -65,6 +67,7 @@ const getPlayerChallenges =
   jest.fn<(puuid: string, caller: string, options: unknown) => Promise<unknown>>();
 jest.unstable_mockModule('../clients/riot/index.js', () => ({
   getAccountByRiotId,
+  getAccountByPuuid,
   getSummonerByPuuid,
   getLeagueEntriesByPuuid,
   getPlayerChallenges,
@@ -75,6 +78,7 @@ const { RiotLinkService, pickChallengeIcon, toRiotRank } = await import(
 );
 const { RiotCallLimiter } = await import('../utils/riotCallLimiter.js');
 const { CHALLENGE_ICONS } = await import('../types/riotLink.js');
+const { riotAccount, riotLink } = await import('../database/schema.js');
 
 const dialect = new PgDialect();
 const render = (chunk: unknown) => dialect.sqlToQuery(sql`${chunk as SQL}`);
@@ -101,6 +105,9 @@ beforeEach(() => {
   queue = [];
   calls = [];
   getAccountByRiotId.mockReset().mockResolvedValue(account);
+  getAccountByPuuid
+    .mockReset()
+    .mockImplementation(async (puuid) => ({ puuid, gameName: 'Hide on bush', tagLine: 'KR1' }));
   getSummonerByPuuid.mockReset().mockResolvedValue(summoner(5));
   // 티어 조회는 연동 성공 뒤 조용히 실패해도 되는 부가 단계라, 따로 다루는 테스트 밖에서는 실패시켜 DB 호출 순서를 단순하게 둔다.
   getLeagueEntriesByPuuid.mockReset().mockRejectedValue(new Error('rank not mocked'));
@@ -729,8 +736,17 @@ describe('티어', () => {
     }
   });
 
+  const verifiedDate = new Date('2026-11-01T00:00:00Z');
+  const rankUpdateDate = new Date('2026-12-01T23:00:00Z');
   const links = (...ids: string[]) =>
-    ids.map((id) => ({ discordMemberId: id, apiPuuid: `p-${id}` }));
+    ids.map((id) => ({
+      discordMemberId: id,
+      apiPuuid: `p-${id}`,
+      riotName: 'Hide on bush',
+      riotNameTag: 'KR1',
+      verifiedDate,
+      rankUpdateDate,
+    }));
 
   test('매일 갱신: 오래된 것부터, 계정이 없어진 건과 한 번 실패한 건은 건너뛰고 계속한다', async () => {
     const pause = jest.fn(async () => {});
@@ -772,6 +788,153 @@ describe('티어', () => {
     );
 
     expect(getLeagueEntriesByPuuid).toHaveBeenCalledTimes(1);
+  });
+
+  const renamedTo = { puuid: 'p-a', gameName: 'Faker', tagLine: 'T1' };
+
+  test('매일 갱신: 개명했고, 인증부터 지난번 이름 확인까지 옛 이름으로 리플이 올라온 우리 계정이 하나면 그 계정 이름도 바꾼다', async () => {
+    queue = [links('a'), [{ playerCode: 'PLR_000001' }], [{ discordMemberId: 'a' }], [], []];
+    getAccountByPuuid.mockResolvedValue(renamedTo);
+    getLeagueEntriesByPuuid.mockResolvedValue([]);
+
+    await service.refreshAllRanks(
+      () => now,
+      async () => {},
+    );
+
+    expect(getAccountByPuuid).toHaveBeenCalledWith('p-a', 'job.riotRankRefresh', {
+      maxRateLimitRetry: 0,
+    });
+    const [owned, renameLink, renameAccount] = calls.filter((c) => c.inTx);
+    const ownedWhere = render(owned.args.where[0]);
+    // 지난번 확인 뒤에 옛 이름이 된 행(개명 뒤 그 이름을 가져간 남)은 고르지 않는다.
+    expect(ownedWhere.sql).toContain('"riot_account"."update_date" <= $4');
+    expect(ownedWhere.sql).toContain(
+      'EXISTS (SELECT 1 FROM "match_participant" WHERE "match_participant"."player_code" = "riot_account"."player_code" AND "match_participant"."is_deleted" = false AND "match_participant"."create_date" > $5 AND "match_participant"."create_date" <= $6)',
+    );
+    expect(ownedWhere.params).toEqual([
+      'Hide on bush',
+      'KR1',
+      false,
+      // drizzle이 timestamp 컬럼 비교 값은 ISO 문자열로 바꿔 보낸다.
+      rankUpdateDate.toISOString(),
+      verifiedDate,
+      rankUpdateDate,
+    ]);
+    expect(owned.args.limit).toEqual([2]);
+
+    expect(renameLink.args.update[0]).toBe(riotLink);
+    expect(renameLink.args.set[0]).toEqual({
+      riotName: 'Faker',
+      riotNameTag: 'T1',
+      playerCode: 'PLR_000001',
+    });
+    // 그사이 다시 인증했거나 해제했으면 옛 값으로 덮지 않는다.
+    expect(render(renameLink.args.where[0]).params).toEqual(['a', 'p-a', 'Hide on bush', 'KR1']);
+
+    expect(renameAccount.args.update[0]).toBe(riotAccount);
+    expect(renameAccount.args.set[0]).toEqual({ riotName: 'Faker', riotNameTag: 'T1' });
+    expect(render(renameAccount.args.where[0]).params).toEqual([
+      'PLR_000001',
+      'Hide on bush',
+      'KR1',
+      false,
+    ]);
+  });
+
+  test.each([
+    ['확인된 리플이 없으면', []],
+    ['그런 계정이 둘이면', [{ playerCode: 'PLR_000001' }, { playerCode: 'PLR_000002' }]],
+  ])(
+    '매일 갱신: 개명했어도 %s 우리 계정과 player_code는 두고 연동 이름만 바꾼다',
+    async (_label, owned) => {
+      queue = [links('a'), owned, [{ discordMemberId: 'a' }], []];
+      getAccountByPuuid.mockResolvedValue(renamedTo);
+      getLeagueEntriesByPuuid.mockResolvedValue([]);
+
+      await service.refreshAllRanks(
+        () => now,
+        async () => {},
+      );
+
+      const updates = calls.filter((c) => c.op === 'update');
+      expect(updates.map((c) => c.args.update[0])).toEqual([riotLink, riotLink]);
+      expect(updates[0].args.set[0]).toEqual({ riotName: 'Faker', riotNameTag: 'T1' });
+    },
+  );
+
+  test('매일 갱신: 이름을 확인한 적이 없으면(인증 뒤 티어 조회 실패) 우리 계정을 찾지 않는다', async () => {
+    queue = [[{ ...links('a')[0], rankUpdateDate: null }], [{ discordMemberId: 'a' }], []];
+    getAccountByPuuid.mockResolvedValue(renamedTo);
+    getLeagueEntriesByPuuid.mockResolvedValue([]);
+
+    await service.refreshAllRanks(
+      () => now,
+      async () => {},
+    );
+
+    expect(calls.filter((c) => c.inTx).map((c) => c.op)).toEqual(['update']);
+  });
+
+  test('매일 갱신: 연동 이름이 그사이 바뀌었으면(다시 인증 등) 우리 계정은 바꾸지 않는다', async () => {
+    queue = [links('a'), [{ playerCode: 'PLR_000001' }], [], []];
+    getAccountByPuuid.mockResolvedValue(renamedTo);
+    getLeagueEntriesByPuuid.mockResolvedValue([]);
+
+    await service.refreshAllRanks(
+      () => now,
+      async () => {},
+    );
+
+    expect(calls.filter((c) => c.op === 'update').map((c) => c.args.update[0])).toEqual([
+      riotLink,
+      riotLink,
+    ]);
+  });
+
+  test.each([
+    ['이름이 그대로면', { puuid: 'p-a', gameName: 'Hide on bush', tagLine: 'KR1' }],
+    ['Riot이 이름을 빼고 주면', { puuid: 'p-a' }],
+  ])('매일 갱신: %s 이름은 건드리지 않는다', async (_label, current) => {
+    queue = [links('a'), []];
+    getAccountByPuuid.mockResolvedValue(current);
+    getLeagueEntriesByPuuid.mockResolvedValue([]);
+
+    await service.refreshAllRanks(
+      () => now,
+      async () => {},
+    );
+
+    expect(calls.map((c) => c.op)).toEqual(['select', 'update']);
+  });
+
+  test('매일 갱신: 이름 조회에서 계정이 없으면 다음 건으로, 한도 초과면 멈추고, 어느 쪽이든 티어는 부르지 않는다', async () => {
+    queue = [links('a', 'b', 'c')];
+    getAccountByPuuid
+      .mockRejectedValueOnce(new SystemError('gone', 502, { code: 'riot_upstream_404' }))
+      .mockRejectedValueOnce(new SystemError('busy', 502, { code: 'riot_upstream_429' }));
+
+    await expect(
+      service.refreshAllRanks(
+        () => now,
+        async () => {},
+      ),
+    ).resolves.toEqual({ updated: 0, failed: 2 });
+    expect(getAccountByPuuid).toHaveBeenCalledTimes(2);
+    expect(getLeagueEntriesByPuuid).not.toHaveBeenCalled();
+  });
+
+  test('매일 갱신: 개명 반영이 실패하면 티어도 저장하지 않는다', async () => {
+    queue = [links('a'), new Error('db down')];
+    getAccountByPuuid.mockResolvedValue(renamedTo);
+
+    await expect(
+      service.refreshAllRanks(
+        () => now,
+        async () => {},
+      ),
+    ).resolves.toEqual({ updated: 0, failed: 1 });
+    expect(getLeagueEntriesByPuuid).not.toHaveBeenCalled();
   });
 
   test('매일 갱신: 3번 연달아 실패하면 멈춘다', async () => {
@@ -933,5 +1096,30 @@ describe('마이페이지', () => {
       subAccounts: [],
     });
     expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select']);
+  });
+});
+
+describe('전적 검색 티어', () => {
+  const account = { playerCode: 'PLR_000001', riotName: 'Hide on bush', riotNameTag: 'KR1' };
+
+  test('연동 이름이 지금 이름과 같고 연동 인증 이후 그 계정으로 리플이 올라왔을 때만 티어를 준다', async () => {
+    const rank = { soloTier: 'MASTER', soloDivision: null, soloLp: 139 };
+    queue = [[rank]];
+
+    await expect(service.rankForAccount(account)).resolves.toEqual(rank);
+
+    const where = render(calls[0].args.where[0]);
+    expect(where.sql).toBe(
+      '(lower("riot_link"."riot_name") = lower($1) and lower("riot_link"."riot_name_tag") = lower($2) and EXISTS (SELECT 1 FROM "match_participant" WHERE "match_participant"."player_code" = $3 AND "match_participant"."is_deleted" = false AND "match_participant"."create_date" > "riot_link"."verified_date"))',
+    );
+    expect(where.params).toEqual(['Hide on bush', 'KR1', 'PLR_000001']);
+    expect(render(calls[0].args.orderBy[0]).sql).toBe('"riot_link"."verified_date" desc');
+    expect(calls[0].args.limit).toEqual([1]);
+  });
+
+  test('연동이 없으면 null', async () => {
+    queue = [[]];
+
+    await expect(service.rankForAccount(account)).resolves.toBeNull();
   });
 });

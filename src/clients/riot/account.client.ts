@@ -19,3 +19,17 @@ export async function getAccountByRiotId(
     { ...options, route: '/accounts/by-riot-id/{gameName}/{tagLine}', caller },
   );
 }
+
+/** @desc Account-V1 puuid로 지금 라이엇 ID 조회. puuid는 이 API 키로 받은 암호화 값이어야 한다. */
+export async function getAccountByPuuid(
+  puuid: string,
+  caller: string,
+  options: Pick<RiotRequestOptions, 'timeout' | 'maxRateLimitRetry'> = {},
+): Promise<RiotAccountDto> {
+  const cfg = getRiotConfig();
+  return riotRequest<RiotAccountDto>(
+    `${cfg.accountBaseUrl}/accounts/by-puuid/${encodeURIComponent(puuid)}`,
+    cfg.apiKey,
+    { ...options, route: '/accounts/by-puuid/{puuid}', caller },
+  );
+}
