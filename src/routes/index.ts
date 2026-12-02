@@ -19,6 +19,8 @@ import siteStatisticsRouter from './siteStatistics.routes.js';
 import postRoutes from './post.routes.js';
 import adminPostRoutes from './adminPost.routes.js';
 import adminUploadRoutes from './adminUpload.routes.js';
+import donationRoutes, { publicDonationRoutes } from './donation.routes.js';
+import adminDonationRoutes from './adminDonation.routes.js';
 
 const router: Router = Router();
 
@@ -42,6 +44,9 @@ router.use('/tournament', publicTournamentRoutes);
 
 // 개발자 게시판 읽기는 비로그인 공개 — 작성·수정·삭제(/admin/posts)만 세션 검증 아래에 둔다.
 router.use('/posts', postRoutes);
+
+// 후원 랭킹·최근 리스트는 비로그인 공개 — 후원 등록은 아래 세션 검증 뒤에서 받는다.
+router.use('/donations', publicDonationRoutes);
 
 // --- 아래 API 부터는 모두 세션 검증 ---
 router.use(verifyAuth);
@@ -76,6 +81,10 @@ router.use('/champions', championRoutes);
 router.use('/admin/posts', adminPostRoutes);
 
 router.use('/admin/uploads', adminUploadRoutes);
+
+router.use('/donations', donationRoutes);
+
+router.use('/admin/donations', adminDonationRoutes);
 
 // Test routes for error logging (개발 환경에서만)
 if (process.env.NODE_ENV === 'development') {

@@ -974,3 +974,26 @@ export const post = pgTable('post', {
 
 export type Post = typeof post.$inferSelect;
 export type InsertPost = typeof post.$inferInsert;
+
+export const donation = pgTable(
+  'donation',
+  {
+    id: serial('id').primaryKey(),
+    discordMemberId: varchar('discord_member_id', { length: 64 }).notNull(),
+    amount: integer('amount').notNull(),
+    message: varchar('message', { length: 100 }),
+    depositorName: varchar('depositor_name', { length: 20 }).notNull(),
+    displayName: varchar('display_name', { length: 20 }),
+    isAnonymous: boolean('is_anonymous').notNull(),
+    status: varchar('status', { length: 16 }).notNull().default('pending'),
+    processedBy: varchar('processed_by', { length: 64 }),
+    processedDate: timestamp('processed_date', { withTimezone: true }),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_donation_status_create_date').on(t.status, t.createDate),
+    index('idx_donation_member_status').on(t.discordMemberId, t.status),
+  ],
+);
+
+export type Donation = typeof donation.$inferSelect;
