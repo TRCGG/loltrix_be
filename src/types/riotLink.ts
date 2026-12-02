@@ -102,13 +102,6 @@ export interface RiotLinkView {
   mainPosition: string;
   subPositions: string[];
   verifiedDate: Date;
-  soloTier: string | null;
-  soloDivision: string | null;
-  soloLp: number | null;
-  peakTier: string | null;
-  peakAchievedDate: Date | null;
-  /** null이면 아직 티어를 못 가져왔다(인증 직후 Riot 오류 등). 다음 매일 갱신에서 채운다. */
-  rankUpdateDate: Date | null;
 }
 
 export interface RiotLinkNotice {

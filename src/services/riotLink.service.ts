@@ -73,12 +73,6 @@ const linkView = {
   mainPosition: riotLink.mainPosition,
   subPositions: riotLink.subPositions,
   verifiedDate: riotLink.verifiedDate,
-  soloTier: riotLink.soloTier,
-  soloDivision: riotLink.soloDivision,
-  soloLp: riotLink.soloLp,
-  peakTier: riotLink.peakTier,
-  peakAchievedDate: riotLink.peakAchievedDate,
-  rankUpdateDate: riotLink.rankUpdateDate,
 };
 
 type RiotAccountFound = { account: RiotAccountDto; summoner: SummonerDto };
@@ -350,7 +344,8 @@ export class RiotLinkService {
 
     const link = await this.complete(challenge, now);
     if (link) {
-      return (await this.refreshRankQuietly(memberId, challenge.apiPuuid, CALLER, now)) ?? link;
+      await this.refreshRankQuietly(memberId, challenge.apiPuuid, CALLER, now);
+      return link;
     }
     // 백그라운드 확인이 먼저 끝낸 경우다. 같은 계정의 예전 연동을 이번 인증 결과로 돌려주지 않도록
     // 이 인증이 시작된 뒤에 맺어진 연동만 인정한다.
@@ -490,25 +485,20 @@ export class RiotLinkService {
     apiPuuid: string,
     caller: string,
     now: Date,
-  ): Promise<RiotLinkView | null> {
+  ): Promise<void> {
     try {
-      return await this.saveRank(memberId, apiPuuid, await fetchRank(apiPuuid, caller, now));
+      await this.saveRank(memberId, apiPuuid, await fetchRank(apiPuuid, caller, now));
     } catch (error) {
       console.error('[riotLink] 티어 조회 실패', memberId, error);
-      return null;
     }
   }
 
-  private async saveRank(
-    memberId: string,
-    apiPuuid: string,
-    rank: RiotRank,
-  ): Promise<RiotLinkView | null> {
+  private async saveRank(memberId: string, apiPuuid: string, rank: RiotRank): Promise<void> {
     const { peakTier, peakAchievedDate, ...current } = rank;
     // 역대 최고는 내려가지 않는다. 도전과제를 못 읽었거나 늦게 반영돼도 저장된 더 높은 기록을 지킨다.
     const higher = sql`(${peakTier}::varchar IS NOT NULL AND (${riotLink.peakTier} IS NULL OR array_position(${LADDER_TIER_ARRAY}, ${peakTier}::varchar) < array_position(${LADDER_TIER_ARRAY}, ${riotLink.peakTier})))`;
     // 그사이 연동을 풀었거나 다른 계정으로 바꿨으면 옛 계정 티어를 쓰지 않는다.
-    const [link] = await db
+    await db
       .update(riotLink)
       .set({
         ...current,
@@ -517,9 +507,7 @@ export class RiotLinkService {
         // update_date는 연동 정보가 바뀐 시각이다. 매일 갱신이 덮지 않게 둔다.
         updateDate: sql`${riotLink.updateDate}`,
       })
-      .where(and(eq(riotLink.discordMemberId, memberId), eq(riotLink.apiPuuid, apiPuuid)))
-      .returning(linkView);
-    return link ?? null;
+      .where(and(eq(riotLink.discordMemberId, memberId), eq(riotLink.apiPuuid, apiPuuid)));
   }
 
   /**
