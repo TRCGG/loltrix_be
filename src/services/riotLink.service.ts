@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, gte, isNull, lt, lte, ne, or, sql } from 'drizz
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../database/connectionPool.js';
 import {
+  discordMember,
   guild,
   guildMember,
   riotAccount,
@@ -625,15 +626,23 @@ export class RiotLinkService {
   }
 
   public async profile(memberId: string): Promise<MyProfile> {
+    // discord_member는 첫 웹 로그인 때 만들어지고 재로그인은 create_date를 건드리지 않아 사이트 가입일로 쓴다.
+    const [member] = await db
+      .select({ joinDate: discordMember.createDate })
+      .from(discordMember)
+      .where(eq(discordMember.id, memberId));
+    const joinDate = member?.joinDate ?? null;
+
     const [link] = await db
       .select({ ...linkView, playerCode: riotLink.playerCode })
       .from(riotLink)
       .where(eq(riotLink.discordMemberId, memberId));
-    if (!link) return { riotLink: null, subAccounts: [] };
+    if (!link) return { joinDate, riotLink: null, subAccounts: [] };
 
     const { playerCode: stored, ...riotLinkView } = link;
     const playerCode = await this.currentPlayerCode(memberId, stored, link.riotName, link.riotTag);
     return {
+      joinDate,
       riotLink: riotLinkView,
       subAccounts: playerCode ? await this.subAccounts(playerCode) : [],
     };
