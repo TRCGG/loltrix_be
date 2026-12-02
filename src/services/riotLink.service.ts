@@ -262,6 +262,20 @@ export class RiotLinkService {
       .where(and(eq(riotLink.apiPuuid, account.puuid), ne(riotLink.discordMemberId, memberId)));
     if (linked) throw new RiotLinkError(ALREADY_LINKED, 409);
 
+    // 지난 인증 아이콘으로 바꿔 둔 채 다시 시작하면 지금 아이콘은 원래 아이콘이 아니다.
+    // 만료 행 정리가 이 행도 지우므로 그 전에 읽는다.
+    const [previous] = await db
+      .select({ iconId: riotLinkChallenge.iconId, profileIconId: riotLinkChallenge.profileIconId })
+      .from(riotLinkChallenge)
+      .where(
+        and(
+          eq(riotLinkChallenge.discordMemberId, memberId),
+          eq(riotLinkChallenge.apiPuuid, account.puuid),
+        ),
+      );
+    const profileIconId =
+      previous?.iconId === summoner.profileIconId ? previous.profileIconId : summoner.profileIconId;
+
     // 만료된 인증도 (api_puuid, icon_id) 유니크 자리를 차지하므로 먼저 치운다.
     await db
       .delete(riotLinkChallenge)
@@ -295,7 +309,7 @@ export class RiotLinkService {
       mainPosition: input.mainPosition,
       subPositions: input.subPositions,
       iconId,
-      profileIconId: summoner.profileIconId,
+      profileIconId,
       expiresDate: new Date(now.getTime() + CHALLENGE_TTL_MS),
       // complete()가 이 값으로 인증 행을 동등 비교해 잡는다. DB 기본값(µs)에 맡기면 JS Date(ms)와 달라져
       // 버튼 인증은 늘 404가 되고 백그라운드 확인도 영영 끝나지 않는다.
