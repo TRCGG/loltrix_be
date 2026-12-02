@@ -343,6 +343,7 @@ describe('인증 확인', () => {
     mainPosition: 'MID',
     subPositions: ['TOP'],
     verifiedDate: now,
+    profileIconId: 12,
   };
 
   test('인증 대기가 없으면 제한도 쓰지 않고 Riot도 부르지 않고 404', async () => {
@@ -396,6 +397,7 @@ describe('인증 확인', () => {
       profileIconId: 12,
       verifiedDate: now,
     });
+    expect(txCalls[1].args.returning[0]).toMatchObject({ profileIconId: riotLink.profileIconId });
     const conflictSet = (txCalls[1].args.onConflictDoUpdate[0] as { set: Record<string, unknown> })
       .set;
     expect(render(conflictSet.playerCode).sql).toBe(
@@ -1010,6 +1012,7 @@ describe('마이페이지', () => {
     mainPosition: 'MID',
     subPositions: [],
     verifiedDate: new Date(),
+    profileIconId: 5,
   };
   const subs = [{ guildId: 'g1', guildName: '클랜', riotName: '부캐', riotTag: 'KR2' }];
   const joinDate = new Date('2026-01-05T03:00:00Z');
@@ -1041,6 +1044,7 @@ describe('마이페이지', () => {
     const result = await service.profile('u');
 
     expect(result).toEqual({ joinDate, riotLink: link, subAccounts: subs });
+    expect(calls[1].args.select[0]).toMatchObject({ profileIconId: riotLink.profileIconId });
     expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select', 'select']);
     const check = render(calls[2].args.where[0]);
     expect(check.sql).toContain('"riot_account"."player_code" = $1');

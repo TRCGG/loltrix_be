@@ -113,6 +113,8 @@ export interface RiotLinkView {
   mainPosition: string;
   subPositions: string[];
   verifiedDate: Date;
+  /** 인증에 지정한 아이콘이 아니라 원래 프로필 아이콘이다. */
+  profileIconId: number | null;
 }
 
 export interface RiotLinkNotice {

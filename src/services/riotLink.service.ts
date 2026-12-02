@@ -76,6 +76,7 @@ const linkView = {
   mainPosition: riotLink.mainPosition,
   subPositions: riotLink.subPositions,
   verifiedDate: riotLink.verifiedDate,
+  profileIconId: riotLink.profileIconId,
 };
 
 type RiotAccountFound = { account: RiotAccountDto; summoner: SummonerDto };
