@@ -1,6 +1,7 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import { SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { SystemError } from '../types/error.js';
 
 type Call = { op: string; inTx: boolean; args: Record<string, unknown[]> };
@@ -65,7 +66,9 @@ const getLeagueEntriesByPuuid =
   jest.fn<(puuid: string, caller: string, options: unknown) => Promise<unknown>>();
 const getPlayerChallenges =
   jest.fn<(puuid: string, caller: string, options: unknown) => Promise<unknown>>();
+const riotErrors = await import('../clients/riot/errors.js');
 jest.unstable_mockModule('../clients/riot/index.js', () => ({
+  ...riotErrors,
   getAccountByRiotId,
   getAccountByPuuid,
   getSummonerByPuuid,
@@ -78,10 +81,14 @@ const { RiotLinkService, pickChallengeIcon, toRiotRank } = await import(
 );
 const { RiotCallLimiter } = await import('../utils/riotCallLimiter.js');
 const { CHALLENGE_ICONS } = await import('../types/riotLink.js');
-const { riotAccount, riotLink } = await import('../database/schema.js');
+const { riotLink } = await import('../database/schema.js');
 
 const dialect = new PgDialect();
 const render = (chunk: unknown) => dialect.sqlToQuery(sql`${chunk as SQL}`);
+// 조각만 따로 그리면 테이블명이 붙어 나와, 단일 테이블 쿼리에서 drizzle이 테이블명을 빼는 문제를 못 본다.
+const queryBuilder = drizzle.mock();
+const LINKED_PLAYER_CODE =
+  '(SELECT ra.player_code FROM riot_puuid_map m JOIN riot_account ra ON ra.puuid = m.puuid WHERE m.api_puuid = "riot_link"."api_puuid" AND ra.is_deleted = false)';
 
 const ALREADY_LINKED = 'This Riot account is already linked to another user. Contact an admin';
 const account = { puuid: 'enc-puuid', gameName: 'Hide on bush', tagLine: 'KR1' };
@@ -395,18 +402,12 @@ describe('인증 확인', () => {
     expect(calls.map((c) => c.op)).toEqual(['select']);
   });
 
-  test('성공하면 라이엇 ID로 찾은 player_code와 저장하고, 이 계정의 인증을 모두 끝낸다', async () => {
-    queue = [[challenge], [{ playerCode: 'PLR_000001' }], [{ discordMemberId: 'u' }], [view], []];
+  test('성공하면 연동을 저장하고 이 계정의 인증을 모두 끝낸다. player_code는 puuid 매핑으로 읽는다', async () => {
+    queue = [[challenge], [{ discordMemberId: 'u' }], [view], []];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
 
     await expect(service.verify('u', now)).resolves.toEqual(view);
 
-    const findCode = render(calls[1].args.where[0]);
-    expect(findCode.sql).toContain('lower("riot_account"."riot_name") = lower($1)');
-    expect(findCode.sql).toContain(
-      'NOT EXISTS (SELECT 1 FROM "riot_link" WHERE "riot_link"."player_code" = "riot_account"."player_code" AND "riot_link"."discord_member_id" <> $4)',
-    );
-    expect(findCode.params).toEqual(['Hide on bush', 'KR1', false, 'u']);
     const txCalls = calls.filter((c) => c.inTx);
     expect(txCalls.map((c) => c.op)).toEqual(['delete', 'insert', 'delete']);
     const claim = render(txCalls[0].args.where[0]);
@@ -417,41 +418,26 @@ describe('인증 확인', () => {
     expect(txCalls[1].args.values[0]).toMatchObject({
       discordMemberId: 'u',
       apiPuuid: 'enc-puuid',
-      playerCode: 'PLR_000001',
       profileIconId: 12,
       verifiedDate: now,
     });
-    expect(txCalls[1].args.returning[0]).toMatchObject({ profileIconId: riotLink.profileIconId });
-    const conflictSet = (txCalls[1].args.onConflictDoUpdate[0] as { set: Record<string, unknown> })
-      .set;
-    // 같은 계정을 다시 인증하면 이미 정해진 기록을 바꾸지 않는다.
-    expect(render(conflictSet.playerCode).sql).toBe(
-      'COALESCE(CASE WHEN "riot_link"."api_puuid" = excluded.api_puuid THEN "riot_link"."player_code" END, excluded.player_code)',
-    );
+    expect(txCalls[1].args.values[0]).not.toHaveProperty('playerCode');
+    const returning = txCalls[1].args.returning[0] as Record<string, SQL>;
+    expect(returning).toMatchObject({ profileIconId: riotLink.profileIconId });
+    const upsert = queryBuilder
+      .insert(riotLink)
+      .values(txCalls[1].args.values[0] as typeof riotLink.$inferInsert)
+      .onConflictDoUpdate({ target: riotLink.discordMemberId, set: { riotName: 'x' } })
+      .returning(returning)
+      .toSQL().sql;
+    expect(upsert).toContain(LINKED_PLAYER_CODE);
     const clearChallenges = render(txCalls[2].args.where[0]);
     expect(clearChallenges.sql).toBe('"riot_link_challenge"."api_puuid" = $1');
     expect(clearChallenges.params).toEqual(['enc-puuid']);
   });
 
-  test('같은 이름의 우리 계정이 여럿이면 player_code를 고르지 않는다', async () => {
-    queue = [
-      [challenge],
-      [{ playerCode: 'PLR_A' }, { playerCode: 'PLR_B' }],
-      [{ discordMemberId: 'u' }],
-      [view],
-      [],
-    ];
-    getSummonerByPuuid.mockResolvedValue(summoner(7));
-
-    await service.verify('u', now);
-
-    expect(calls.find((c) => c.op === 'insert')?.args.values[0]).toMatchObject({
-      playerCode: null,
-    });
-  });
-
   test('백그라운드 확인이 먼저 끝냈으면 저장된 연동을 그대로 돌려준다', async () => {
-    queue = [[challenge], [], [], [view]];
+    queue = [[challenge], [], [view]];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
 
     await expect(service.verify('u', now)).resolves.toEqual(view);
@@ -462,58 +448,14 @@ describe('인증 확인', () => {
   });
 
   test('인증 행이 그사이 사라졌고 연동도 없으면(새로 시작 등) 404', async () => {
-    queue = [[challenge], [], [], []];
+    queue = [[challenge], [], []];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
 
     await expect(service.verify('u', now)).rejects.toMatchObject({ status: 404 });
   });
 
-  test('찾은 기록을 그사이 다른 연동이 가져갔으면 기록 없이 연동한다', async () => {
-    const taken = Object.assign(new Error('dup'), {
-      cause: { code: '23505', constraint: 'uq_riot_link_player_code' },
-    });
-    queue = [
-      [challenge],
-      [{ playerCode: 'PLR_000001' }],
-      [{ discordMemberId: 'u' }],
-      taken,
-      [{ discordMemberId: 'u' }],
-      [view],
-      [],
-    ];
-    getSummonerByPuuid.mockResolvedValue(summoner(7));
-
-    await expect(service.verify('u', now)).resolves.toEqual(view);
-
-    const inserts = calls.filter((c) => c.op === 'insert');
-    expect(inserts.map((c) => (c.args.values[0] as { playerCode: unknown }).playerCode)).toEqual([
-      'PLR_000001',
-      null,
-    ]);
-  });
-
-  test('기록 없이 다시 시도해도 같은 계정을 다른 사람이 먼저 연동했으면 409 이미 연동됨', async () => {
-    const violation = (constraint: string) =>
-      Object.assign(new Error('dup'), { cause: { code: '23505', constraint } });
-    queue = [
-      [challenge],
-      [{ playerCode: 'PLR_000001' }],
-      [{ discordMemberId: 'u' }],
-      violation('uq_riot_link_player_code'),
-      [{ discordMemberId: 'u' }],
-      violation('riot_link_api_puuid_key'),
-    ];
-    getSummonerByPuuid.mockResolvedValue(summoner(7));
-
-    await expect(service.verify('u', now)).rejects.toMatchObject({
-      status: 409,
-      message: ALREADY_LINKED,
-    });
-    expect(calls.filter((c) => c.op === 'insert')).toHaveLength(2);
-  });
-
   test('그사이 다른 사람이 먼저 연동했으면(유니크 위반) 409 이미 연동됨', async () => {
-    queue = [[challenge], [], [{ discordMemberId: 'u' }], uniqueViolation()];
+    queue = [[challenge], [{ discordMemberId: 'u' }], uniqueViolation()];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
 
     await expect(service.verify('u', now)).rejects.toMatchObject({
@@ -574,12 +516,10 @@ describe('백그라운드 인증 확인', () => {
         pendingChallenge('b', 'p-b', 4),
         pendingChallenge('c', 'p-c', 5),
       ],
-      [], // a: player_code
       [{ discordMemberId: 'a' }],
       [linked],
       [],
       [], // b: 확인 표시
-      [], // c: player_code
       [], // c: 이미 처리됨
     ];
     getSummonerByPuuid.mockImplementation(async (puuid) =>
@@ -641,11 +581,9 @@ describe('백그라운드 인증 확인', () => {
     queue = [
       [],
       [pendingChallenge('a', 'p-a', 3), pendingChallenge('b', 'p-b', 4)],
-      [], // a: player_code
       [{ discordMemberId: 'a' }],
       uniqueViolation(),
       [], // a: 인증 삭제
-      [], // b: player_code
       [{ discordMemberId: 'b' }],
       [linked],
       [],
@@ -669,7 +607,6 @@ describe('백그라운드 인증 확인', () => {
     queue = [
       [],
       [pendingChallenge('a', 'p-a', 3), pendingChallenge('b', 'p-b', 4)],
-      [], // a: player_code
       [{ discordMemberId: 'a' }],
       [linked],
       [],
@@ -794,7 +731,7 @@ describe('티어', () => {
 
   test('인증에 성공하면 티어를 바로 저장한다(응답에는 싣지 않는다). 역대 최고는 내려가지 않고 update_date는 그대로다', async () => {
     const linked = { riotName: 'Hide on bush', riotTag: 'KR1' };
-    queue = [[pendingChallenge], [], [{ discordMemberId: 'u' }], [linked], [], []];
+    queue = [[pendingChallenge], [{ discordMemberId: 'u' }], [linked], [], []];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
     getLeagueEntriesByPuuid.mockResolvedValue([solo('MASTER', 'I', 139)]);
     getPlayerChallenges.mockResolvedValue(ladder(1));
@@ -817,7 +754,7 @@ describe('티어', () => {
   });
 
   test('도전과제 조회만 실패해도 솔랭은 저장한다', async () => {
-    queue = [[pendingChallenge], [], [{ discordMemberId: 'u' }], [{ riotName: 'x' }], [], [{}]];
+    queue = [[pendingChallenge], [{ discordMemberId: 'u' }], [{ riotName: 'x' }], [], [{}]];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
     getLeagueEntriesByPuuid.mockResolvedValue([solo('GOLD', 'II', 5)]);
     getPlayerChallenges.mockRejectedValue(
@@ -832,7 +769,7 @@ describe('티어', () => {
   });
 
   test('다른 계정으로 다시 연동하면 이전 계정의 티어를 비운다', async () => {
-    queue = [[pendingChallenge], [], [{ discordMemberId: 'u' }], [{ riotName: 'x' }], []];
+    queue = [[pendingChallenge], [{ discordMemberId: 'u' }], [{ riotName: 'x' }], []];
     getSummonerByPuuid.mockResolvedValue(summoner(7));
 
     await service.verify('u', now);
@@ -859,7 +796,6 @@ describe('티어', () => {
       apiPuuid: `p-${id}`,
       riotName: 'Hide on bush',
       riotNameTag: 'KR1',
-      playerCode: `PLR_${id}`,
     }));
 
   test('매일 갱신: 오래된 것부터, 계정이 없어진 건과 한 번 실패한 건은 건너뛰고 계속한다', async () => {
@@ -911,10 +847,8 @@ describe('티어', () => {
 
   const renamedTo = { puuid: 'p-a', gameName: 'Faker', tagLine: 'T1' };
 
-  const syncWhere = (call: Call) => render(call.args.where[0]);
-
-  test('매일 갱신: 개명했으면 연동 이름과 연동된 기록의 이름을 함께 바꾸고, player_code는 그대로 둔다', async () => {
-    queue = [links('a'), [], [], []];
+  test('매일 갱신: 개명했으면 연동 이름만 바꾸고 리플 기록 이름은 건드리지 않는다', async () => {
+    queue = [links('a'), [], []];
     getAccountByPuuid.mockResolvedValue(renamedTo);
     getLeagueEntriesByPuuid.mockResolvedValue([]);
 
@@ -926,29 +860,15 @@ describe('티어', () => {
     expect(getAccountByPuuid).toHaveBeenCalledWith('p-a', 'job.riotRankRefresh', {
       maxRateLimitRetry: 0,
     });
-    const [renameLink, renameAccount] = calls.filter((c) => c.inTx);
-    expect(renameLink.args.update[0]).toBe(riotLink);
-    expect(renameLink.args.set[0]).toEqual({ riotName: 'Faker', riotNameTag: 'T1' });
+    const updates = calls.filter((c) => c.op === 'update');
+    expect(updates.map((c) => c.args.update[0])).toEqual([riotLink, riotLink]);
+    expect(updates[0].args.set[0]).toEqual({ riotName: 'Faker', riotNameTag: 'T1' });
     // 그사이 다시 인증했거나 해제했으면 옛 값으로 덮지 않는다.
-    expect(render(renameLink.args.where[0]).params).toEqual(['a', 'p-a', 'Hide on bush', 'KR1']);
-
-    expect(renameAccount.args.update[0]).toBe(riotAccount);
-    expect(renameAccount.args.set[0]).toEqual({ riotName: 'Faker', riotNameTag: 'T1' });
-    const where = syncWhere(renameAccount);
-    // 지금 이 회원·이 계정에 연동된 기록만 바꾼다(그사이 다른 계정으로 다시 연동했으면 아무것도 안 바뀐다).
-    expect(where.sql).toBe(
-      '("riot_account"."player_code" = (SELECT "riot_link"."player_code" FROM "riot_link" WHERE "riot_link"."discord_member_id" = $1 AND "riot_link"."api_puuid" = $2) and ("riot_account"."riot_name" <> $3 or "riot_account"."riot_name_tag" <> $4))',
-    );
-    expect(where.params).toEqual(['a', 'p-a', 'Faker', 'T1']);
-    expect(
-      calls.some(
-        (c) => c.op === 'update' && c.args.set[0] && 'playerCode' in (c.args.set[0] as object),
-      ),
-    ).toBe(false);
+    expect(render(updates[0].args.where[0]).params).toEqual(['a', 'p-a', 'Hide on bush', 'KR1']);
   });
 
-  test('매일 갱신: 개명하지 않았어도(같은 계정을 다시 인증해 연동 이름만 먼저 바뀐 경우 등) 기록 이름은 맞춘다', async () => {
-    queue = [links('a'), [], []];
+  test('매일 갱신: 이름이 그대로면 티어만 저장한다', async () => {
+    queue = [links('a'), []];
     getLeagueEntriesByPuuid.mockResolvedValue([]);
 
     await service.refreshAllRanks(
@@ -956,9 +876,8 @@ describe('티어', () => {
       async () => {},
     );
 
-    const updates = calls.filter((c) => c.op === 'update');
-    expect(updates.map((c) => c.args.update[0])).toEqual([riotAccount, riotLink]);
-    expect(syncWhere(updates[0]).params).toEqual(['a', 'p-a', 'Hide on bush', 'KR1']);
+    expect(calls.map((c) => c.op)).toEqual(['select', 'update']);
+    expect(calls[1].args.set[0]).toHaveProperty('soloTier');
   });
 
   test('매일 갱신: Riot이 이름을 빼고 주면 이름은 건드리지 않는다', async () => {
@@ -973,55 +892,6 @@ describe('티어', () => {
 
     expect(calls.map((c) => c.op)).toEqual(['select', 'update']);
     expect(calls[1].args.update[0]).toBe(riotLink);
-  });
-
-  test('매일 갱신: 연동된 기록이 없으면 새 이름으로 기록을 찾아 채운다', async () => {
-    queue = [
-      [{ ...links('a')[0], playerCode: null }],
-      [],
-      [],
-      [{ playerCode: 'PLR_000009' }],
-      [{ playerCode: 'PLR_000009' }],
-      [],
-    ];
-    getAccountByPuuid.mockResolvedValue(renamedTo);
-    getLeagueEntriesByPuuid.mockResolvedValue([]);
-
-    await service.refreshAllRanks(
-      () => now,
-      async () => {},
-    );
-
-    expect(calls.map((c) => c.op)).toEqual([
-      'select',
-      'update',
-      'update',
-      'select',
-      'update',
-      'update',
-    ]);
-    expect(render(calls[3].args.where[0]).params).toEqual(['Faker', 'T1', false, 'a']);
-    expect(calls[4].args.set[0]).toEqual({ playerCode: 'PLR_000009' });
-    expect(render(calls[4].args.where[0]).params).toEqual(['a', 'Faker', 'T1']);
-  });
-
-  test('매일 갱신: 찾은 기록을 다른 연동이 가져갔어도 멈추지 않고 티어를 저장한다', async () => {
-    queue = [
-      [{ ...links('a')[0], playerCode: null }],
-      [],
-      [{ playerCode: 'PLR_000009' }],
-      uniqueViolation(),
-      [],
-    ];
-    getLeagueEntriesByPuuid.mockResolvedValue([]);
-
-    await expect(
-      service.refreshAllRanks(
-        () => now,
-        async () => {},
-      ),
-    ).resolves.toEqual({ updated: 1, failed: 0 });
-    expect(calls[calls.length - 1].args.set[0]).toMatchObject({ soloTier: null });
   });
 
   test('매일 갱신: 이름 조회에서 계정이 없으면 다음 건으로, 한도 초과면 멈추고, 어느 쪽이든 티어는 부르지 않는다', async () => {
@@ -1141,7 +1011,7 @@ describe('마이페이지', () => {
     await expect(service.profile('u')).resolves.toMatchObject({ joinDate: null });
   });
 
-  test('저장된 player_code는 이름이 어긋나 있어도 다시 찾지 않고 그대로 써서 가입 중인 부캐를 찾는다', async () => {
+  test('puuid 매핑으로 읽은 player_code로 가입 중인 부캐를 찾는다', async () => {
     const linked = { ...link, playerCode: 'PLR_000001' };
     queue = [member, [], [linked], subs];
 
@@ -1153,10 +1023,14 @@ describe('마이페이지', () => {
       subAccounts: subs,
       pendingRiotLink: null,
     });
-    expect(calls[2].args.select[0]).toMatchObject({
-      profileIconId: riotLink.profileIconId,
-      playerCode: riotLink.playerCode,
-    });
+    const view = calls[2].args.select[0] as Record<string, unknown>;
+    expect(view).toMatchObject({ profileIconId: riotLink.profileIconId });
+    expect(
+      queryBuilder
+        .select(view as Record<string, SQL>)
+        .from(riotLink)
+        .toSQL().sql,
+    ).toContain(LINKED_PLAYER_CODE);
     expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select', 'select']);
     const query = calls[3];
     const where = render(query.args.where[0]);
@@ -1173,37 +1047,8 @@ describe('마이페이지', () => {
     expect(guildJoin.sql).toContain('"guild"."is_deleted" = $');
   });
 
-  test('비어 있다가 리플이 올라와 찾으면, 그사이 다른 값이 들어가지 않았을 때만 채운다', async () => {
-    queue = [
-      member,
-      [],
-      [{ ...link, playerCode: null }],
-      [{ playerCode: 'PLR_000009' }],
-      [{ playerCode: 'PLR_000009' }],
-      subs,
-    ];
-
-    const result = await service.profile('u');
-
-    expect(result.riotLink?.playerCode).toBe('PLR_000009');
-    expect(result.subAccounts).toEqual(subs);
-    const fill = calls[4];
-    expect(fill.args.set[0]).toEqual({ playerCode: 'PLR_000009' });
-    const fillWhere = render(fill.args.where[0]);
-    expect(fillWhere.sql).toBe(
-      '("riot_link"."discord_member_id" = $1 and "riot_link"."player_code" is null and "riot_link"."riot_name" = $2 and "riot_link"."riot_name_tag" = $3)',
-    );
-    expect(fillWhere.params).toEqual(['u', 'Hide on bush', 'KR1']);
-  });
-
-  test('찾은 기록을 그사이 다른 연동이 가져갔으면 비워 두고 부캐는 빈 배열', async () => {
-    queue = [
-      member,
-      [],
-      [{ ...link, playerCode: null }],
-      [{ playerCode: 'PLR_000009' }],
-      uniqueViolation(),
-    ];
+  test('매핑이 없으면 player_code null, 부캐는 찾지 않는다', async () => {
+    queue = [member, [], [{ ...link, playerCode: null }]];
 
     await expect(service.profile('u')).resolves.toEqual({
       joinDate,
@@ -1211,35 +1056,7 @@ describe('마이페이지', () => {
       subAccounts: [],
       pendingRiotLink: null,
     });
-  });
-
-  test('채우려는 사이 다른 요청이 먼저 채웠으면 저장된 값을 다시 읽어 쓴다', async () => {
-    queue = [
-      member,
-      [],
-      [{ ...link, playerCode: null }],
-      [{ playerCode: 'PLR_000009' }],
-      [],
-      [{ playerCode: 'PLR_000009' }],
-      subs,
-    ];
-
-    const result = await service.profile('u');
-
-    expect(result.riotLink?.playerCode).toBe('PLR_000009');
-    expect(result.subAccounts).toEqual(subs);
-  });
-
-  test('비어 있고 여전히 못 찾으면 저장하지 않는다', async () => {
-    queue = [member, [], [{ ...link, playerCode: null }], []];
-
-    await expect(service.profile('u')).resolves.toEqual({
-      joinDate,
-      riotLink: { ...link, playerCode: null },
-      subAccounts: [],
-      pendingRiotLink: null,
-    });
-    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select', 'select']);
+    expect(calls.map((c) => c.op)).toEqual(['select', 'select', 'select']);
   });
 
   test('진행 중인 인증이 있으면 지정 아이콘 이름과 만료 시각을 함께 준다. 만료된 것은 거른다', async () => {
@@ -1289,9 +1106,16 @@ describe('전적 검색 티어', () => {
 
     await expect(service.rankForAccount('PLR_000001')).resolves.toEqual(rank);
 
+    const [mapJoin, accountJoin] = (calls[0].args.innerJoin as [unknown, unknown][]).map(
+      ([, on]) => render(on).sql,
+    );
+    expect(mapJoin).toBe('"riot_puuid_map"."api_puuid" = "riot_link"."api_puuid"');
+    expect(accountJoin).toBe('"riot_account"."puuid" = "riot_puuid_map"."puuid"');
     const where = render(calls[0].args.where[0]);
-    expect(where.sql).toBe('"riot_link"."player_code" = $1');
-    expect(where.params).toEqual(['PLR_000001']);
+    expect(where.sql).toBe(
+      '("riot_account"."player_code" = $1 and "riot_account"."is_deleted" = $2)',
+    );
+    expect(where.params).toEqual(['PLR_000001', false]);
   });
 
   test('연동이 없으면 null', async () => {

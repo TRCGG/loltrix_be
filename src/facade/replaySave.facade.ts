@@ -6,6 +6,7 @@ import { customMatchService } from '../services/customMatch.service.js';
 import { matchParticipantService } from '../services/matchParticipant.service.js';
 import { competitionTeamService } from '../services/competitionTeam.service.js';
 import { mmrMetricService } from '../services/mmrMetric.service.js';
+import { riotPuuidMapService } from '../services/riotPuuidMap.service.js';
 import { ReplaySaveResult, ReplayFileRequest } from '../types/replay.js';
 import { TeamAssignmentResult } from '../types/competition.js';
 import { guildMemberService } from '../services/guildMember.service.js';
@@ -34,17 +35,20 @@ export class ReplaySaveFacade {
       throw unsupportedGameModeError();
     }
 
-    return db.transaction(async (tx: TransactionType) => {
+    const renamed: string[] = [];
+    const saved = await db.transaction(async (tx: TransactionType) => {
       // 1. 길드 저장
       await guildService.upsertGuild(fileData.guild, tx);
 
       // 2. 리플레이 저장
       const savedReplay = await replayService.replaySave(fileData, rawData, tx, patchVersion);
 
-      const teamAssignment = await this.saveMatchData(rawData, savedReplay, tx);
+      const teamAssignment = await this.saveMatchData(rawData, savedReplay, tx, renamed);
 
       return { ...savedReplay, teamAssignment };
     });
+    this.mapPuuids(rawData, renamed);
+    return saved;
   }
 
   /**
@@ -60,7 +64,8 @@ export class ReplaySaveFacade {
     nick: string,
     patchVersion: string,
   ): Promise<ReplaySaveResult> {
-    return db.transaction(async (tx: TransactionType) => {
+    const renamed: string[] = [];
+    const saved = await db.transaction(async (tx: TransactionType) => {
       const savedReplay = await replayService.replaySave(
         { fileName, fileUrl: 'web', gameType, competitionId, createUser: nick, guildId },
         rawData,
@@ -68,10 +73,26 @@ export class ReplaySaveFacade {
         patchVersion,
       );
 
-      const teamAssignment = await this.saveMatchData(rawData, savedReplay, tx);
+      const teamAssignment = await this.saveMatchData(rawData, savedReplay, tx, renamed);
 
       return { ...savedReplay, teamAssignment };
     });
+    this.mapPuuids(rawData, renamed);
+    return saved;
+  }
+
+  /** Riot 호출 동안 트랜잭션을 붙잡지 않게 커밋 뒤에 돌리고, 실패해도 업로드는 성공으로 둔다. */
+  private mapPuuids(rawData: any[], renamed: string[]): void {
+    const participants = rawData.map(
+      (d: { PUUID: string; RIOT_ID_GAME_NAME: string; RIOT_ID_TAG_LINE: string }) => ({
+        puuid: d.PUUID,
+        riotName: d.RIOT_ID_GAME_NAME,
+        riotTag: d.RIOT_ID_TAG_LINE,
+      }),
+    );
+    riotPuuidMapService
+      .mapReplayParticipants(participants, new Set(renamed))
+      .catch((error) => console.error('[replaySave] puuid 매핑 실패', error));
   }
 
   /**
@@ -81,8 +102,9 @@ export class ReplaySaveFacade {
     rawData: any[],
     savedReplay: ReplaySaveResult,
     tx: TransactionType,
+    renamed: string[],
   ): Promise<TeamAssignmentResult | null> {
-    await riotAccountService.upsertRiotAccount(rawData, tx);
+    renamed.push(...(await riotAccountService.upsertRiotAccount(rawData, tx)));
 
     const rawDataPuuids = new Set<string>(rawData.map((d: { PUUID: string }) => d.PUUID));
     const riotAccounts = await riotAccountService.findRiotAccountsByPuuids(rawData, tx);

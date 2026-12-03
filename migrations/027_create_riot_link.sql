@@ -1,12 +1,9 @@
 -- 디스코드 회원 ↔ 라이엇 계정 연동. 행이 있으면 프로필 아이콘 인증을 마친 연동이다(미인증 상태는 두지 않는다).
 -- api_puuid는 Riot API가 API 키(프로젝트)마다 다르게 암호화해 주는 값이라 리플의 puuid(riot_account.puuid)와 다르고,
--- 키를 바꾸면 값도 바뀐다. 우리 계정(riot_account)과는 라이엇 ID로 찾은 player_code로 잇는다.
--- player_code는 리플 기록이 없거나 이름을 바꾼 뒤 리플이 없으면 비어 있다가 나중에 채워지고, 대회 신청 계정으로
--- 쓰므로 한번 채우면 다른 계정으로 다시 연동하기 전까지 바꾸지 않는다. 기록 하나는 연동 하나에만 붙는다.
+-- 키를 바꾸면 값도 바뀐다. 우리 계정(riot_account)과는 riot_puuid_map(028)으로 잇는다.
 CREATE TABLE IF NOT EXISTS riot_link (
   discord_member_id  VARCHAR(64)   PRIMARY KEY,
   api_puuid          VARCHAR(128)  NOT NULL UNIQUE,
-  player_code        VARCHAR(64),
   riot_name          VARCHAR(128)  NOT NULL,
   riot_name_tag      VARCHAR(128)  NOT NULL,
   main_position      VARCHAR(8)    NOT NULL,
@@ -24,8 +21,6 @@ CREATE TABLE IF NOT EXISTS riot_link (
   profile_icon_id    INTEGER,
   update_date        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_riot_link_player_code ON riot_link (player_code);
 
 -- 아이콘 인증 대기. 회원당 하나이며 새로 시작하면 덮어쓴다.
 CREATE TABLE IF NOT EXISTS riot_link_challenge (
