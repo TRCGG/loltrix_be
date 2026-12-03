@@ -756,19 +756,20 @@ export class RiotLinkService {
     return rank ?? null;
   }
 
-  public async profile(memberId: string): Promise<MyProfile> {
+  public async profile(memberId: string, now = new Date()): Promise<MyProfile> {
     // discord_member는 첫 웹 로그인 때 만들어지고 재로그인은 create_date를 건드리지 않아 사이트 가입일로 쓴다.
     const [member] = await db
       .select({ joinDate: discordMember.createDate })
       .from(discordMember)
       .where(eq(discordMember.id, memberId));
     const joinDate = member?.joinDate ?? null;
+    const pendingRiotLink = await this.pendingChallenge(memberId, now);
 
     const [link] = await db
       .select({ ...linkView, playerCode: riotLink.playerCode })
       .from(riotLink)
       .where(eq(riotLink.discordMemberId, memberId));
-    if (!link) return { joinDate, riotLink: null, subAccounts: [] };
+    if (!link) return { joinDate, riotLink: null, subAccounts: [], pendingRiotLink };
 
     const { playerCode: stored, ...riotLinkView } = link;
     const playerCode = await this.currentPlayerCode(memberId, stored, link.riotName, link.riotTag);
@@ -776,7 +777,31 @@ export class RiotLinkService {
       joinDate,
       riotLink: riotLinkView,
       subAccounts: playerCode ? await this.subAccounts(playerCode) : [],
+      pendingRiotLink,
     };
+  }
+
+  /** 만료 행은 백그라운드 확인이 1분마다 지우므로 그사이 남은 것을 거른다. */
+  private async pendingChallenge(
+    memberId: string,
+    now: Date,
+  ): Promise<RiotLinkChallengeResult | null> {
+    const [pending] = await db
+      .select({
+        riotName: riotLinkChallenge.riotName,
+        riotTag: riotLinkChallenge.riotNameTag,
+        iconId: riotLinkChallenge.iconId,
+        expiresDate: riotLinkChallenge.expiresDate,
+      })
+      .from(riotLinkChallenge)
+      .where(
+        and(
+          eq(riotLinkChallenge.discordMemberId, memberId),
+          gt(riotLinkChallenge.expiresDate, now),
+        ),
+      );
+    if (!pending) return null;
+    return { ...pending, iconName: CHALLENGE_ICONS.get(pending.iconId) ?? '' };
   }
 
   /**
