@@ -115,6 +115,8 @@ export interface RiotLinkView {
   verifiedDate: Date;
   /** 인증에 지정한 아이콘이 아니라 원래 프로필 아이콘이다. */
   profileIconId: number | null;
+  /** 이 계정의 내전 기록. 내전 기록이 아직 없으면 null이다. */
+  playerCode: string | null;
 }
 
 export interface RiotLinkNotice {
