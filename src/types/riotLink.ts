@@ -140,6 +140,8 @@ export interface MyProfile {
   joinDate: Date | null;
   riotLink: RiotLinkView | null;
   subAccounts: SubAccountView[];
+  /** 연동돼 있어도 다른 계정으로 바꾸는 중이면 있다. */
+  pendingRiotLink: RiotLinkChallengeResult | null;
 }
 
 export interface MeResponse<T> {
