@@ -311,6 +311,8 @@ export class RiotLinkService {
       iconId,
       profileIconId,
       expiresDate: new Date(now.getTime() + CHALLENGE_TTL_MS),
+      // 덮어쓴 새 인증이 지난 인증의 확인 순서를 물려받지 않게 한다.
+      lastCheckedDate: null,
       // complete()가 이 값으로 인증 행을 동등 비교해 잡는다. DB 기본값(µs)에 맡기면 JS Date(ms)와 달라져
       // 버튼 인증은 늘 404가 되고 백그라운드 확인도 영영 끝나지 않는다.
       createDate: now,
@@ -399,23 +401,45 @@ export class RiotLinkService {
       .select()
       .from(riotLinkChallenge)
       .where(gt(riotLinkChallenge.expiresDate, now))
-      // 대기가 한도보다 많을 때 늘 같은 건만 확인되지 않게 섞는다.
-      .orderBy(sql`random()`)
+      // 대기가 한도보다 많아도 모두 돌아가며 확인받도록 오래 확인 안 된 것부터 본다.
+      .orderBy(
+        sql`${riotLinkChallenge.lastCheckedDate} ASC NULLS FIRST`,
+        asc(riotLinkChallenge.createDate),
+      )
       .limit(RIOT_POLL_PER_RUN);
 
     const verified: RiotLinkNotice[] = [];
     // 한 건씩 확인해야 Riot이 한도 초과·장애·키 거부일 때 나머지 호출을 멈출 수 있다.
     for (const challenge of pending) {
-      let summoner: SummonerDto;
+      let summoner: SummonerDto | null = null;
       try {
         // eslint-disable-next-line no-await-in-loop
         summoner = await getSummonerByPuuid(challenge.apiPuuid, POLL_CALLER, RIOT_OPTIONS);
       } catch (error) {
         console.error('[riotLink] 백그라운드 인증 확인 실패', challenge.discordMemberId, error);
-        if (isRiotAccountMissing(error)) continue;
-        break;
+        // 확인받지 못한 건은 표시하지 않아 다음 회차에 먼저 본다.
+        if (!isRiotAccountMissing(error)) break;
       }
-      if (summoner.profileIconId !== challenge.iconId) continue;
+      // 아이콘이 맞은 건은 연동되며 지워지고, 연동이 실패하면 표시 없이 남아 다음 회차에 먼저 다시 본다.
+      if (summoner?.profileIconId !== challenge.iconId) {
+        try {
+          // 그사이 인증을 새로 시작했으면 새 인증은 아직 확인 전이다.
+          // eslint-disable-next-line no-await-in-loop
+          await db
+            .update(riotLinkChallenge)
+            .set({ lastCheckedDate: now })
+            .where(
+              and(
+                eq(riotLinkChallenge.discordMemberId, challenge.discordMemberId),
+                eq(riotLinkChallenge.createDate, challenge.createDate),
+              ),
+            );
+        } catch (error) {
+          // 순서 정보일 뿐이라, 실패로 이번 회차에 이미 끝낸 연동의 알림까지 잃지 않게 넘긴다.
+          console.error('[riotLink] 인증 확인 시각 기록 실패', challenge.discordMemberId, error);
+        }
+        continue;
+      }
 
       try {
         // eslint-disable-next-line no-await-in-loop

@@ -1038,6 +1038,7 @@ export const riotLinkChallenge = pgTable(
     iconId: integer('icon_id').notNull(),
     profileIconId: integer('profile_icon_id'),
     expiresDate: timestamp('expires_date', { withTimezone: true }).notNull(),
+    lastCheckedDate: timestamp('last_checked_date', { withTimezone: true }),
     createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('uq_riot_link_challenge_api_puuid_icon').on(t.apiPuuid, t.iconId)],
