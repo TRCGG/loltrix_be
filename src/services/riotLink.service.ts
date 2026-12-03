@@ -9,6 +9,7 @@ import {
   riotAccount,
   riotLink,
   riotLinkChallenge,
+  riotPuuidMap,
 } from '../database/schema.js';
 import {
   getAccountByPuuid,
@@ -16,6 +17,8 @@ import {
   getLeagueEntriesByPuuid,
   getPlayerChallenges,
   getSummonerByPuuid,
+  isRiotAccountMissing,
+  isRiotKeyBlocked,
 } from '../clients/riot/index.js';
 import {
   LeagueEntryDto,
@@ -25,6 +28,7 @@ import {
 } from '../clients/riot/types.js';
 import { SystemError } from '../types/error.js';
 import { RiotCallLimiter } from '../utils/riotCallLimiter.js';
+import { isUniqueViolation } from '../utils/pgError.js';
 import { createPromiseCache } from '../utils/promiseCache.js';
 import {
   CHALLENGE_ICONS,
@@ -59,7 +63,6 @@ const RANK_CALLER = 'job.riotRankRefresh';
 // 사용자가 응답을 기다리는 요청이라 Retry-After(수십 초~2분)만큼 붙잡지 않고 바로 실패시킨다.
 // 백그라운드 확인도 다음 주기에 다시 보면 되므로 기다리지 않는다.
 const RIOT_OPTIONS = { maxRateLimitRetry: 0 };
-const PG_UNIQUE_VIOLATION = '23505';
 
 const ALREADY_LINKED = 'This Riot account is already linked to another user. Contact an admin';
 
@@ -69,6 +72,11 @@ const noticeView = {
   riotTag: riotLinkChallenge.riotNameTag,
 };
 
+// drizzle은 단일 테이블 select·RETURNING에서 sql 안 컬럼의 테이블명을 빼므로("puuid" = "puuid") 식별자를 직접 쓴다.
+const linkedPlayerCode = sql<
+  string | null
+>`(SELECT ra.player_code FROM riot_puuid_map m JOIN riot_account ra ON ra.puuid = m.puuid WHERE m.api_puuid = "riot_link"."api_puuid" AND ra.is_deleted = false)`;
+
 const linkView = {
   riotName: riotLink.riotName,
   riotTag: riotLink.riotNameTag,
@@ -76,23 +84,10 @@ const linkView = {
   subPositions: riotLink.subPositions,
   verifiedDate: riotLink.verifiedDate,
   profileIconId: riotLink.profileIconId,
-  playerCode: riotLink.playerCode,
+  playerCode: linkedPlayerCode,
 };
 
 type RiotAccountFound = { account: RiotAccountDto; summoner: SummonerDto };
-
-const isUniqueViolation = (error: unknown) =>
-  ((error as { cause?: { code?: string } })?.cause ?? (error as { code?: string }))?.code ===
-  PG_UNIQUE_VIOLATION;
-
-const sameRiotId = (riotName: string, riotTag: string) =>
-  and(
-    sql`lower(${riotAccount.riotName}) = lower(${riotName})`,
-    sql`lower(${riotAccount.riotNameTag}) = lower(${riotTag})`,
-    eq(riotAccount.isDeleted, false),
-  );
-
-const PLAYER_CODE_UNIQUE = 'uq_riot_link_player_code';
 
 const rankView = {
   soloTier: riotLink.soloTier,
@@ -102,12 +97,6 @@ const rankView = {
   peakAchievedDate: riotLink.peakAchievedDate,
   rankUpdateDate: riotLink.rankUpdateDate,
 };
-
-const violatedConstraint = (error: unknown) =>
-  isUniqueViolation(error)
-    ? ((error as { cause?: { constraint?: string } })?.cause ?? (error as { constraint?: string }))
-        ?.constraint
-    : undefined;
 
 /**
  * 현재 아이콘과, 같은 계정에 걸린 다른 사람의 인증 아이콘을 뺀 기본 아이콘.
@@ -122,10 +111,6 @@ export const pickChallengeIcon = (
   const candidates = [...CHALLENGE_ICONS.keys()].filter((icon) => !excluded.has(icon));
   return candidates.length === 0 ? null : candidates[random(candidates.length)];
 };
-
-const isRiotAccountMissing = (error: unknown) =>
-  error instanceof SystemError &&
-  (error.code === 'riot_upstream_404' || error.code === 'riot_upstream_400');
 
 const toRiotLinkError = (error: unknown): unknown => {
   if (error instanceof RiotLinkError) return error;
@@ -202,10 +187,6 @@ const fetchRank = async (apiPuuid: string, caller: string, now: Date): Promise<R
   ]);
   return toRiotRank(entries, challenges, now);
 };
-
-const isRiotKeyBlocked = (error: unknown) =>
-  error instanceof SystemError &&
-  ['riot_upstream_429', 'riot_upstream_401', 'riot_upstream_403'].includes(error.code ?? '');
 
 const LADDER_TIER_ARRAY = sql.raw(
   `ARRAY[${LADDER_TIERS.map((tier) => `'${tier}'`).join(',')}]::varchar[]`,
@@ -511,7 +492,6 @@ export class RiotLinkService {
         apiPuuid: riotLink.apiPuuid,
         riotName: riotLink.riotName,
         riotNameTag: riotLink.riotNameTag,
-        playerCode: riotLink.playerCode,
       })
       .from(riotLink)
       .where(or(isNull(riotLink.rankUpdateDate), lt(riotLink.rankUpdateDate, staleBefore)))
@@ -527,18 +507,9 @@ export class RiotLinkService {
         // eslint-disable-next-line no-await-in-loop
         const current = await getAccountByPuuid(link.apiPuuid, RANK_CALLER, RIOT_OPTIONS);
         // Riot 문서상 이름이 빠질 수 있다.
-        const named = Boolean(current.gameName && current.tagLine);
-        if (named) {
+        if (current.gameName && current.tagLine) {
           // eslint-disable-next-line no-await-in-loop
           await this.syncName(link, current);
-        }
-        if (!link.playerCode) {
-          // eslint-disable-next-line no-await-in-loop
-          await this.fillPlayerCode(link.discordMemberId, {
-            playerCode: null,
-            riotName: named ? current.gameName : link.riotName,
-            riotTag: named ? current.tagLine : link.riotNameTag,
-          });
         }
         // eslint-disable-next-line no-await-in-loop
         const [rank, summoner] = await Promise.all([
@@ -564,47 +535,23 @@ export class RiotLinkService {
     return { updated, failed };
   }
 
-  /**
-   * 연동된 기록의 이름은 개명하지 않은 날에도 맞춘다. 같은 계정을 다시 인증하면 연동 이름만 먼저 바뀌어 개명으로
-   * 잡히지 않기 때문이다. 기록에 옛 이름이 남으면 연동 해제 뒤 그 이름을 가져간 사람에게 이 기록이 붙고,
-   * 새 주인의 기록과 같은 이름이 둘이 돼 그 사람의 기록도 찾지 못한다.
-   */
   private async syncName(
     link: { discordMemberId: string; apiPuuid: string; riotName: string; riotNameTag: string },
     current: RiotAccountDto,
   ): Promise<void> {
-    const name = { riotName: current.gameName, riotNameTag: current.tagLine };
-    await db.transaction(async (tx) => {
-      if (current.gameName !== link.riotName || current.tagLine !== link.riotNameTag) {
-        await tx
-          .update(riotLink)
-          .set(name)
-          .where(
-            and(
-              eq(riotLink.discordMemberId, link.discordMemberId),
-              eq(riotLink.apiPuuid, link.apiPuuid),
-              eq(riotLink.riotName, link.riotName),
-              eq(riotLink.riotNameTag, link.riotNameTag),
-            ),
-          );
-      }
-      // 그사이 다른 계정으로 다시 연동했으면 api_puuid가 달라 아무 기록도 바꾸지 않는다.
-      await tx
-        .update(riotAccount)
-        .set(name)
-        .where(
-          and(
-            eq(
-              riotAccount.playerCode,
-              sql`(SELECT ${riotLink.playerCode} FROM ${riotLink} WHERE ${riotLink.discordMemberId} = ${link.discordMemberId} AND ${riotLink.apiPuuid} = ${link.apiPuuid})`,
-            ),
-            or(
-              ne(riotAccount.riotName, current.gameName),
-              ne(riotAccount.riotNameTag, current.tagLine),
-            ),
-          ),
-        );
-    });
+    if (current.gameName === link.riotName && current.tagLine === link.riotNameTag) return;
+    // 그사이 다른 계정으로 다시 연동했으면 api_puuid가 달라 바꾸지 않는다.
+    await db
+      .update(riotLink)
+      .set({ riotName: current.gameName, riotNameTag: current.tagLine })
+      .where(
+        and(
+          eq(riotLink.discordMemberId, link.discordMemberId),
+          eq(riotLink.apiPuuid, link.apiPuuid),
+          eq(riotLink.riotName, link.riotName),
+          eq(riotLink.riotNameTag, link.riotNameTag),
+        ),
+      );
   }
 
   /** 연동은 이미 끝났으므로 티어를 못 가져와도 실패시키지 않는다. 비워 두면 매일 갱신에서 채운다. */
@@ -652,15 +599,10 @@ export class RiotLinkService {
   private async complete(
     challenge: typeof riotLinkChallenge.$inferSelect,
     now: Date,
-    foundPlayerCode?: string | null,
   ): Promise<RiotLinkView | null> {
     const memberId = challenge.discordMemberId;
     const values = {
       apiPuuid: challenge.apiPuuid,
-      playerCode:
-        foundPlayerCode !== undefined
-          ? foundPlayerCode
-          : await this.findPlayerCode(memberId, challenge.riotName, challenge.riotNameTag),
       riotName: challenge.riotName,
       riotNameTag: challenge.riotNameTag,
       mainPosition: challenge.mainPosition,
@@ -689,7 +631,6 @@ export class RiotLinkService {
             target: riotLink.discordMemberId,
             set: {
               ...values,
-              playerCode: sql`COALESCE(${keepForSameAccount(riotLink.playerCode)}, excluded.player_code)`,
               soloTier: keepForSameAccount(riotLink.soloTier),
               soloDivision: keepForSameAccount(riotLink.soloDivision),
               soloLp: keepForSameAccount(riotLink.soloLp),
@@ -705,11 +646,6 @@ export class RiotLinkService {
         return link;
       });
     } catch (error) {
-      // 찾은 기록을 그사이 다른 연동이 가져갔으면 기록 없이 연동하고 나중에 채운다.
-      // 인증 행 삭제가 같은 트랜잭션이라 롤백으로 되살아나야 다시 시도할 수 있다.
-      if (violatedConstraint(error) === PLAYER_CODE_UNIQUE) {
-        return this.complete(challenge, now, null);
-      }
       // 인증 대기 중에 다른 사람이 먼저 연동을 마친 경우다(api_puuid 유니크).
       if (isUniqueViolation(error)) throw new RiotLinkError(ALREADY_LINKED, 409);
       throw error;
@@ -761,7 +697,9 @@ export class RiotLinkService {
     const [rank] = await db
       .select(rankView)
       .from(riotLink)
-      .where(eq(riotLink.playerCode, playerCode));
+      .innerJoin(riotPuuidMap, eq(riotPuuidMap.apiPuuid, riotLink.apiPuuid))
+      .innerJoin(riotAccount, eq(riotAccount.puuid, riotPuuidMap.puuid))
+      .where(and(eq(riotAccount.playerCode, playerCode), eq(riotAccount.isDeleted, false)));
     return rank ?? null;
   }
 
@@ -796,11 +734,10 @@ export class RiotLinkService {
       .where(eq(riotLink.discordMemberId, memberId));
     if (!link) return { joinDate, riotLink: null, subAccounts: [], pendingRiotLink };
 
-    const playerCode = await this.fillPlayerCode(memberId, link);
     return {
       joinDate,
-      riotLink: { ...link, playerCode },
-      subAccounts: playerCode ? await this.subAccounts(playerCode) : [],
+      riotLink: link,
+      subAccounts: link.playerCode ? await this.subAccounts(link.playerCode) : [],
       pendingRiotLink,
     };
   }
@@ -826,67 +763,6 @@ export class RiotLinkService {
       );
     if (!pending) return null;
     return { ...pending, iconName: CHALLENGE_ICONS.get(pending.iconId) ?? '' };
-  }
-
-  /**
-   * 대회 신청 계정으로 쓰므로 한번 채운 값은 이름이 어긋나도 바꾸지 않는다. 개명 직후(매일 갱신 전) 옛 이름으로
-   * 다시 찾으면 비거나 그 이름을 가져간 남의 기록으로 바뀐다. 다른 계정으로 다시 연동할 때만 새로 정한다.
-   */
-  private async fillPlayerCode(
-    memberId: string,
-    link: { playerCode: string | null; riotName: string; riotTag: string },
-  ): Promise<string | null> {
-    if (link.playerCode) return link.playerCode;
-    const found = await this.findPlayerCode(memberId, link.riotName, link.riotTag);
-    if (!found) return null;
-    try {
-      // 그사이 개명을 따라 이름이 바뀌었으면 옛 이름으로 찾은 값을 넣지 않는다.
-      const [filled] = await db
-        .update(riotLink)
-        .set({ playerCode: found })
-        .where(
-          and(
-            eq(riotLink.discordMemberId, memberId),
-            isNull(riotLink.playerCode),
-            eq(riotLink.riotName, link.riotName),
-            eq(riotLink.riotNameTag, link.riotTag),
-          ),
-        )
-        .returning({ playerCode: riotLink.playerCode });
-      if (filled) return filled.playerCode;
-      // 매일 갱신 등이 먼저 채웠을 수 있다.
-      const [stored] = await db
-        .select({ playerCode: riotLink.playerCode })
-        .from(riotLink)
-        .where(eq(riotLink.discordMemberId, memberId));
-      return stored?.playerCode ?? null;
-    } catch (error) {
-      if (isUniqueViolation(error)) return null;
-      throw error;
-    }
-  }
-
-  /**
-   * API puuid로는 riot_account를 찾을 수 없어 라이엇 ID로 찾는다. 같은 이름이 여럿이면 고르지 않고,
-   * 남이 버린 이름을 가져와 연동해도 그 사람이 연동해 둔 기록은 가져오지 않는다.
-   */
-  private async findPlayerCode(
-    memberId: string,
-    riotName: string,
-    riotTag: string,
-  ): Promise<string | null> {
-    const rows = await db
-      .select({ playerCode: riotAccount.playerCode })
-      .from(riotAccount)
-      .where(
-        and(
-          sameRiotId(riotName, riotTag),
-          sql`NOT EXISTS (SELECT 1 FROM ${riotLink} WHERE ${riotLink.playerCode} = ${riotAccount.playerCode} AND ${riotLink.discordMemberId} <> ${memberId})`,
-        ),
-      )
-      .orderBy(desc(riotAccount.updateDate))
-      .limit(2);
-    return rows.length === 1 ? rows[0].playerCode : null;
   }
 
   /** 클랜 부캐 목록 화면처럼 가입(status 1) 중인 부캐만 보인다. 전적 합산은 탈퇴 부캐도 포함한다. */
