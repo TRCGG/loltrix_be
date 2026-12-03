@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS riot_link_challenge (
   -- 지정 아이콘으로 바꾸기 전 프로필 아이콘. 연동되면 riot_link.profile_icon_id로 옮긴다.
   profile_icon_id    INTEGER,
   expires_date       TIMESTAMPTZ   NOT NULL,
+  -- 백그라운드 확인은 한 번에 일부만 보므로, 오래 확인 안 된 것부터 골라 대기가 많아도 모두 돌아가며 확인받게 한다.
+  last_checked_date  TIMESTAMPTZ,
   create_date        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
