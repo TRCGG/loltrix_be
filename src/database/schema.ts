@@ -1148,7 +1148,7 @@ export const riotLink = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (t) => [index('idx_riot_link_player_code').on(t.playerCode)],
+  (t) => [uniqueIndex('uq_riot_link_player_code').on(t.playerCode)],
 );
 
 export type RiotLink = typeof riotLink.$inferSelect;
