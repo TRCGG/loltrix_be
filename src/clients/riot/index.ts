@@ -3,6 +3,7 @@ export * from './types.js';
 export { getRiotConfig, resetRiotConfigCache } from './riotConfig.js';
 export type { RiotClientConfig } from './riotConfig.js';
 export { riotRequest } from './riotHttp.js';
+export { isRiotAccountMissing, isRiotKeyBlocked } from './errors.js';
 export type { RiotRequestOptions } from './riotHttp.js';
 export {
   registerProvider,
