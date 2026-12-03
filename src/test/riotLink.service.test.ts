@@ -286,6 +286,7 @@ describe('인증 시작', () => {
       iconId: result.iconId,
       // 지정 아이콘으로 바꾸기 전 아이콘을 남겨 연동 때 옮긴다.
       profileIconId: 5,
+      lastCheckedDate: null,
       mainPosition: 'MID',
       subPositions: ['TOP'],
     });
@@ -509,7 +510,10 @@ describe('백그라운드 인증 확인', () => {
     });
     expect(render(calls[0].args.where[0]).sql).toBe('"riot_link_challenge"."expires_date" <= $1');
     expect(render(calls[1].args.where[0]).sql).toBe('"riot_link_challenge"."expires_date" > $1');
-    expect(render(calls[1].args.orderBy[0]).sql).toBe('random()');
+    expect(render(calls[1].args.orderBy[0]).sql).toBe(
+      '"riot_link_challenge"."last_checked_date" ASC NULLS FIRST',
+    );
+    expect(render(calls[1].args.orderBy[1]).sql).toBe('"riot_link_challenge"."create_date" asc');
     expect(calls[1].args.limit).toEqual([10]);
     expect(getSummonerByPuuid).not.toHaveBeenCalled();
   });
@@ -526,6 +530,7 @@ describe('백그라운드 인증 확인', () => {
       [{ discordMemberId: 'a' }],
       [linked],
       [],
+      [], // b: 확인 표시
       [], // c: player_code
       [], // c: 이미 처리됨
     ];
@@ -541,6 +546,14 @@ describe('백그라운드 인증 확인', () => {
       maxRateLimitRetry: 0,
     });
     expect(calls.filter((c) => c.op === 'insert')).toHaveLength(1);
+    // 아이콘이 맞은 a·c는 연동되며 지워지므로 아이콘이 다른 b만 확인 시각을 남긴다.
+    const stamps = calls.filter((c) => c.op === 'update');
+    expect(stamps.map((c) => c.args.set[0])).toEqual([{ lastCheckedDate: now }]);
+    const stampWhere = render(stamps[0].args.where[0]);
+    expect(stampWhere.sql).toBe(
+      '("riot_link_challenge"."discord_member_id" = $1 and "riot_link_challenge"."create_date" = $2)',
+    );
+    expect(stampWhere.params).toEqual(['b', '2026-12-02T00:00:00.000Z']);
   });
 
   test('계정이 없어진 건만 건너뛰고, 한도 초과·장애·키 거부면 이번 회차를 멈춘다', async () => {
@@ -558,6 +571,9 @@ describe('백그라운드 인증 확인', () => {
 
     await expect(service.pollChallenges(now)).resolves.toEqual({ verified: [], expired: [] });
     expect(getSummonerByPuuid).toHaveBeenCalledTimes(2);
+    const stamps = calls.filter((c) => c.op === 'update');
+    expect(stamps).toHaveLength(1);
+    expect(render(stamps[0].args.where[0]).params[0]).toBe('a');
   });
 
   test.each([
@@ -599,6 +615,30 @@ describe('백그라운드 인증 확인', () => {
       '("riot_link_challenge"."discord_member_id" = $1 and "riot_link_challenge"."create_date" = $2)',
     );
     expect(where.params).toEqual(['a', '2026-12-02T00:00:00.000Z']);
+  });
+
+  test('확인 시각 기록이 실패해도 멈추지 않고 이번 회차에 연동한 건을 알린다', async () => {
+    queue = [
+      [],
+      [pendingChallenge('a', 'p-a', 3), pendingChallenge('b', 'p-b', 4)],
+      [], // a: player_code
+      [{ discordMemberId: 'a' }],
+      [linked],
+      [],
+      new Error('db down'), // b: 확인 표시
+    ];
+    getSummonerByPuuid.mockImplementation(async (puuid) =>
+      summoner(({ 'p-a': 3, 'p-b': 9 } as Record<string, number>)[puuid]),
+    );
+
+    await expect(service.pollChallenges(now)).resolves.toMatchObject({
+      verified: [{ discordMemberId: 'a' }],
+    });
+    expect(console.error).toHaveBeenCalledWith(
+      '[riotLink] 인증 확인 시각 기록 실패',
+      'b',
+      expect.objectContaining({ message: 'db down' }),
+    );
   });
 
   test('정확히 알림 창 경계(5분 전)에 만료된 건은 알리지 않는다', async () => {
