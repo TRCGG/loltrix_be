@@ -148,7 +148,7 @@ router.get(
   /* #swagger.auto = false
     #swagger.tags = ['Matches']
     #swagger.summary = '전적 대시보드 조회'
-    #swagger.description = '전적 요약, 라인별 통계, 모스트 5 챔피언 정보를 통합 조회합니다. summary에는 승·패·승률·KDA와 함께 avgDpm(분당 챔피언 피해량)이 담깁니다. gameType에 1이 없고 competitionId도 없으면 시즌·기간 조건을 무시하고 모든 대회를 가로질러 읽습니다. rank는 그 소환사가 사이트에서 롤 계정을 연동했고 연동 뒤 그 계정으로 내전 리플이 1판 이상 올라왔을 때만 있고(아니면 null, 같은 라이엇 ID를 다른 사람이 다시 쓰는 경우를 거르기 위함), 현 시즌 솔랭 soloTier·soloDivision·soloLp(배치 전이면 모두 null, 마스터 이상은 soloDivision null)와 역대 최고 peakTier·peakAchievedDate(LP 없음, 화면엔 연도만), 마지막 갱신 시각 rankUpdateDate(null이면 아직 못 가져옴)를 담습니다. 티어는 인증 때와 매일 오전 8시(KST)에 갱신되며 season·기간·gameType 파라미터와 무관합니다.'
+    #swagger.description = '전적 요약, 라인별 통계, 모스트 5 챔피언 정보를 통합 조회합니다. summary에는 승·패·승률·KDA와 함께 avgDpm(분당 챔피언 피해량)이 담깁니다. gameType에 1이 없고 competitionId도 없으면 시즌·기간 조건을 무시하고 모든 대회를 가로질러 읽습니다. rank는 이 기록이 사이트에서 연동한 롤 계정의 내전 기록일 때만 있고(아니면 null), 현 시즌 솔랭 soloTier·soloDivision·soloLp(배치 전이면 모두 null, 마스터 이상은 soloDivision null)와 역대 최고 peakTier·peakAchievedDate(LP 없음, 화면엔 연도만), 마지막 갱신 시각 rankUpdateDate(null이면 아직 못 가져옴)를 담습니다. 티어는 인증 때와 매일 오전 8시(KST)에 갱신되며 season·기간·gameType 파라미터와 무관합니다.'
     
     #swagger.parameters['guildId'] = { 
       in: 'path', 

@@ -150,7 +150,7 @@ export const getMatchDashboard = async (
       matchParticipantService.getMostPicks(playerCode, lolSeason, guildId, 1, 10, undefined, scope),
       matchParticipantService.getSynergisticTeammates(playerCode, lolSeason, guildId, scope),
       // 티어는 부가 정보라 실패해도 전적은 보여 준다.
-      riotLinkService.rankForAccount(members[0]).catch((error) => {
+      riotLinkService.rankForAccount(playerCode).catch((error) => {
         console.error('Error retrieving riot link rank for dashboard:', error);
         return null;
       }),
