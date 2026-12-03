@@ -1300,3 +1300,30 @@ describe('전적 검색 티어', () => {
     await expect(service.rankForAccount('PLR_000001')).resolves.toBeNull();
   });
 });
+
+describe('라이엇 ID로 연동 티어', () => {
+  test('연동 이름·태그를 대소문자 구분 없이 찾고, 같은 이름이 둘이면 최근 인증을 고른다', async () => {
+    const rank = { soloTier: 'GOLD', soloDivision: 'II', soloLp: 57 };
+    queue = [[rank]];
+
+    await expect(
+      service.rankByRiotId({ riotName: 'hide on bush', riotTag: 'kr1' }),
+    ).resolves.toEqual(rank);
+
+    const [select] = calls;
+    expect(select.args.from[0]).toBe(riotLink);
+    const where = render(select.args.where[0]);
+    expect(where.sql).toBe(
+      '(lower("riot_link"."riot_name") = lower($1) and lower("riot_link"."riot_name_tag") = lower($2))',
+    );
+    expect(where.params).toEqual(['hide on bush', 'kr1']);
+    expect(render(select.args.orderBy[0]).sql).toBe('"riot_link"."verified_date" desc');
+    expect(select.args.limit).toEqual([1]);
+  });
+
+  test('연동이 없으면 null', async () => {
+    queue = [[]];
+
+    await expect(service.rankByRiotId({ riotName: 'a', riotTag: 'KR1' })).resolves.toBeNull();
+  });
+});
