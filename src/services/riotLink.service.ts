@@ -94,6 +94,15 @@ const sameRiotId = (riotName: string, riotTag: string) =>
 
 const PLAYER_CODE_UNIQUE = 'uq_riot_link_player_code';
 
+const rankView = {
+  soloTier: riotLink.soloTier,
+  soloDivision: riotLink.soloDivision,
+  soloLp: riotLink.soloLp,
+  peakTier: riotLink.peakTier,
+  peakAchievedDate: riotLink.peakAchievedDate,
+  rankUpdateDate: riotLink.rankUpdateDate,
+};
+
 const violatedConstraint = (error: unknown) =>
   isUniqueViolation(error)
     ? ((error as { cause?: { constraint?: string } })?.cause ?? (error as { constraint?: string }))
@@ -750,16 +759,25 @@ export class RiotLinkService {
 
   public async rankForAccount(playerCode: string): Promise<RiotRankView | null> {
     const [rank] = await db
-      .select({
-        soloTier: riotLink.soloTier,
-        soloDivision: riotLink.soloDivision,
-        soloLp: riotLink.soloLp,
-        peakTier: riotLink.peakTier,
-        peakAchievedDate: riotLink.peakAchievedDate,
-        rankUpdateDate: riotLink.rankUpdateDate,
-      })
+      .select(rankView)
       .from(riotLink)
       .where(eq(riotLink.playerCode, playerCode));
+    return rank ?? null;
+  }
+
+  public async rankByRiotId({ riotName, riotTag }: RiotIdInput): Promise<RiotRankView | null> {
+    // 연동 이름은 매일 갱신 때 개명을 따라가므로, 그 사이엔 이름을 넘긴 옛 주인의 연동에도 같은 이름이 남아 있다.
+    const [rank] = await db
+      .select(rankView)
+      .from(riotLink)
+      .where(
+        and(
+          sql`lower(${riotLink.riotName}) = lower(${riotName})`,
+          sql`lower(${riotLink.riotNameTag}) = lower(${riotTag})`,
+        ),
+      )
+      .orderBy(desc(riotLink.verifiedDate))
+      .limit(1);
     return rank ?? null;
   }
 

@@ -23,6 +23,7 @@ import donationRoutes, { publicDonationRoutes } from './donation.routes.js';
 import adminDonationRoutes from './adminDonation.routes.js';
 import meRoutes from './me.routes.js';
 import adminRiotLinkRoutes from './adminRiotLink.routes.js';
+import riotLinkRoutes from './riotLink.routes.js';
 
 const router: Router = Router();
 
@@ -49,6 +50,9 @@ router.use('/posts', postRoutes);
 
 // 후원 랭킹·최근 리스트는 비로그인 공개 — 후원 등록은 아래 세션 검증 뒤에서 받는다.
 router.use('/donations', publicDonationRoutes);
+
+// 연동 계정 티어는 비로그인 공개 — 전적 검색이 공개 클랜에선 비로그인으로 보이기 때문이다.
+router.use('/riot-link', riotLinkRoutes);
 
 // --- 아래 API 부터는 모두 세션 검증 ---
 router.use(verifyAuth);

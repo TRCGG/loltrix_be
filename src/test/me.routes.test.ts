@@ -14,6 +14,7 @@ const verify = jest.fn<(memberId: string) => Promise<unknown>>();
 const updatePositions = jest.fn<(memberId: string, input: unknown) => Promise<unknown>>();
 const unlink = jest.fn<(memberId: string) => Promise<void>>();
 const adminUnlink = jest.fn<(input: unknown) => Promise<unknown>>();
+const rankByRiotId = jest.fn<(input: unknown) => Promise<unknown>>();
 const getActiveRoles = jest.fn<(memberId: string) => Promise<{ role: string }[]>>();
 
 jest.unstable_mockModule('../services/riotLink.service.js', () => ({
@@ -25,6 +26,7 @@ jest.unstable_mockModule('../services/riotLink.service.js', () => ({
     updatePositions,
     unlink,
     adminUnlink,
+    rankByRiotId,
   },
 }));
 jest.unstable_mockModule('../services/discordMemberRole.service.js', () => ({
@@ -37,6 +39,7 @@ jest.unstable_mockModule('../services/discordGuildAccess.service.js', () => ({
 
 const { default: meRoutes } = await import('../routes/me.routes.js');
 const { default: adminRiotLinkRoutes } = await import('../routes/adminRiotLink.routes.js');
+const { default: riotLinkRoutes } = await import('../routes/riotLink.routes.js');
 
 let server: Server;
 let base: string;
@@ -51,6 +54,7 @@ beforeAll(async () => {
   });
   app.use('/api/me', meRoutes);
   app.use('/api/admin/riot-links', adminRiotLinkRoutes);
+  app.use('/api/riot-link', riotLinkRoutes);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((error: BusinessError, _req: Request, res: Response, _next: NextFunction) => {
     res.status(error.status ?? 500).json({ message: error.message });
@@ -69,9 +73,16 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  [profile, lookup, createChallenge, verify, updatePositions, unlink, adminUnlink].forEach((fn) =>
-    fn.mockReset(),
-  );
+  [
+    profile,
+    lookup,
+    createChallenge,
+    verify,
+    updatePositions,
+    unlink,
+    adminUnlink,
+    rankByRiotId,
+  ].forEach((fn) => fn.mockReset());
   getActiveRoles.mockReset().mockResolvedValue([]);
 });
 
@@ -274,4 +285,42 @@ describe('관리자 연동 해제', () => {
     expect(res.status).toBe(403);
     expect(adminUnlink).not.toHaveBeenCalled();
   });
+});
+
+describe('연동 계정 티어 (공개)', () => {
+  const rankUrl = (qs: string) => `${base}/riot-link/rank?${qs}`;
+
+  test('세션 없이 라이엇 ID로 조회한다. 태그 앞 #은 뗀다', async () => {
+    const rank = { soloTier: 'GOLD', soloDivision: 'II', soloLp: 57 };
+    rankByRiotId.mockResolvedValue(rank);
+
+    const res = await fetch(rankUrl(`riotName=${encodeURIComponent('철수')}&riotTag=%23KR1`));
+
+    expect(res.status).toBe(200);
+    expect(rankByRiotId).toHaveBeenCalledWith({ riotName: '철수', riotTag: 'KR1' });
+    expect(await res.json()).toEqual({
+      status: 'success',
+      message: 'Riot rank retrieved successfully',
+      data: rank,
+    });
+  });
+
+  test('연동된 계정이 아니면 200에 data null', async () => {
+    rankByRiotId.mockResolvedValue(null);
+
+    const res = await fetch(rankUrl('riotName=a&riotTag=KR1'));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: 'success', data: null });
+  });
+
+  test.each(['riotName=a', 'riotTag=KR1', 'riotName=a&riotTag=%23'])(
+    '잘못된 쿼리는 400: %s',
+    async (qs) => {
+      const res = await fetch(rankUrl(qs));
+
+      expect(res.status).toBe(400);
+      expect(rankByRiotId).not.toHaveBeenCalled();
+    },
+  );
 });

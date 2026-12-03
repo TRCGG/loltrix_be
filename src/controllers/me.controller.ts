@@ -10,6 +10,7 @@ import {
   RiotLinkError,
   RiotLinkPositions,
   RiotLinkView,
+  RiotRankView,
 } from '../types/riotLink.js';
 
 // 봇은 라우터에서 막히고 verifyAuth가 세션 멤버를 보장한다.
@@ -104,4 +105,14 @@ export const adminDeleteRiotLink = handle<{ discordMemberId: string }>(async (re
   status: 200,
   message: 'Riot account unlinked successfully',
   data: await riotLinkService.adminUnlink(req.query as unknown as RiotIdInput),
+}));
+
+/**
+ * @desc 라이엇 ID로 연동 계정 티어 조회 (비로그인 공개)
+ * @route GET /api/riot-link/rank
+ */
+export const getRiotLinkRank = handle<RiotRankView | null>(async (req) => ({
+  status: 200,
+  message: 'Riot rank retrieved successfully',
+  data: await riotLinkService.rankByRiotId(req.query as unknown as RiotIdInput),
 }));
