@@ -2,7 +2,7 @@ import { describe, expect, jest, test } from '@jest/globals';
 
 jest.unstable_mockModule('../database/connectionPool.js', () => ({ db: {} }));
 
-const { resolveConfig } = await import('../services/recruit.service.js');
+const { configChanges, resolveConfig } = await import('../services/recruit.service.js');
 
 const base = { title: '내전', recruitType: 'CUSTOM' as const, startMode: 'MOBASI' as const };
 const custom = {
@@ -47,5 +47,24 @@ describe('resolveConfig', () => {
   test('최소 티어가 최대 티어보다 높으면 400', () => {
     const c = { ...custom, minTier: 'DIAMOND', maxTier: 'GOLD' };
     expect(() => resolveConfig(c, c)).toThrow('minTier cannot be higher');
+  });
+});
+
+describe('configChanges', () => {
+  test('바뀐 필드만 전후 값으로 남기고, 시각은 ISO 문자열로 남긴다', () => {
+    const before = resolveConfig(
+      { ...custom, startMode: 'TIME', startDate: new Date('2026-12-05T12:00:00.000Z') },
+      {},
+    );
+    const after = {
+      ...before,
+      title: '바뀐 제목',
+      startDate: new Date('2026-12-05T13:00:00.000Z'),
+    };
+    expect(configChanges(before, after)).toEqual({
+      title: { from: '내전', to: '바뀐 제목' },
+      startDate: { from: '2026-12-05T12:00:00.000Z', to: '2026-12-05T13:00:00.000Z' },
+    });
+    expect(configChanges(before, { ...before })).toEqual({});
   });
 });

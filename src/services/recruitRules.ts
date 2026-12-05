@@ -100,6 +100,43 @@ export const pickPromotion = (
   return candidates[0] ?? null;
 };
 
+export type LaneChangePlan =
+  | { ok: true; teamNo: number | null; promote: SeatedEntry | null }
+  | { ok: false; error: 'recruit-lane-full' };
+
+/**
+ * 지금 있는 칸 안에서만 라인을 바꾼다(확정된 팀끼리는 옮기지 않는다).
+ * 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올린다. 그대로 두면 나중에 온 새 신청이 그 자리를 먼저 차지한다.
+ */
+export const planLaneChange = (
+  layout: RecruitLayout,
+  teamCount: number,
+  entries: SeatedEntry[],
+  entry: SeatedEntry,
+  lane: string | null,
+): LaneChangePlan => {
+  if (!layout.byLane) return { ok: true, teamNo: entry.teamNo, promote: null };
+  const others = entries.filter((e) => e.id !== entry.id);
+
+  if (entry.teamNo === null) {
+    for (let teamNo = 1; teamNo <= teamCount; teamNo += 1) {
+      if (isVacant(layout, others, teamNo, lane)) return { ok: true, teamNo, promote: null };
+    }
+    return isVacant(layout, others, null, lane)
+      ? { ok: true, teamNo: null, promote: null }
+      : { ok: false, error: 'recruit-lane-full' };
+  }
+
+  if (!isVacant(layout, others, entry.teamNo, lane))
+    return { ok: false, error: 'recruit-lane-full' };
+  const after = [...others, { ...entry, lane }];
+  return {
+    ok: true,
+    teamNo: entry.teamNo,
+    promote: pickPromotion(layout, after, { teamNo: entry.teamNo, lane: entry.lane }),
+  };
+};
+
 export type LaneError = 'lane-required' | 'lane-not-allowed' | 'lane-invalid';
 
 /** 종류·포지션 방식에 맞는 저장값. 자랭은 생략하면 상관없음이다. */

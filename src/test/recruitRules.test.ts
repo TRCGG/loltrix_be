@@ -9,6 +9,7 @@ import {
   normalizeLane,
   pickPromotion,
   placeEntry,
+  planLaneChange,
   SeatedEntry,
 } from '../services/recruitRules.js';
 
@@ -141,6 +142,66 @@ describe('pickPromotion', () => {
       pickPromotion(laneCustom, [seat(null, 'MID')], { teamNo: null, lane: 'MID' }),
     ).toBeNull();
     expect(pickPromotion(flex, [seat(null, 'MID')], { teamNo: 1, lane: 'MID' })).toBeNull();
+  });
+});
+
+describe('planLaneChange', () => {
+  test('팀 안에서 빈 라인으로만 바꾸고, 비운 라인에는 대기의 같은 라인 사람이 올라온다', () => {
+    const team = fullTeam(1).filter((e) => e.lane !== 'TOP' || e.id % 2 === 0);
+    const me = team.find((e) => e.lane === 'MID') as SeatedEntry;
+    const waitMid = seat(null, 'MID');
+    const plan = planLaneChange(laneCustom, 1, [...team, waitMid], me, 'TOP');
+    expect(plan).toEqual({ ok: true, teamNo: 1, promote: waitMid });
+  });
+
+  test('바꿀 라인이 찼으면 막는다. 다른 팀 빈자리로 옮기지 않는다', () => {
+    const team1 = fullTeam(1);
+    const team2 = fullTeam(2).filter((e) => e.lane !== 'TOP' || e.id % 2 === 0);
+    const me = team1.find((e) => e.lane === 'MID') as SeatedEntry;
+    expect(planLaneChange(laneCustom, 2, [...team1, ...team2], me, 'TOP')).toEqual({
+      ok: false,
+      error: 'recruit-lane-full',
+    });
+  });
+
+  test('대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라간다', () => {
+    const team = fullTeam(1).filter((e) => e.lane !== 'SUP' || e.id % 2 === 0);
+    const me = seat(null, 'MID');
+    expect(planLaneChange(laneCustom, 1, [...team, me], me, 'SUP')).toEqual({
+      ok: true,
+      teamNo: 1,
+      promote: null,
+    });
+  });
+
+  test('대기에서 올라갈 때는 빈자리가 있는 가장 낮은 번호 팀으로 간다. 대기 칸의 그 라인이 차 있어도 된다', () => {
+    const team1 = fullTeam(1).filter((e) => e.lane !== 'ADC' || e.id % 2 === 0);
+    const team2 = fullTeam(2).filter((e) => e.lane !== 'ADC' || e.id % 2 === 0);
+    const me = seat(null, 'MID');
+    const wait = [seat(null, 'ADC'), seat(null, 'ADC'), me];
+    expect(planLaneChange(laneCustom, 2, [...team2, ...team1, ...wait], me, 'ADC')).toEqual({
+      ok: true,
+      teamNo: 1,
+      promote: null,
+    });
+  });
+
+  test('대기 칸 안에서도 바꿀 라인이 찼으면 막는다', () => {
+    const me = seat(null, 'MID');
+    const wait = [seat(null, 'TOP'), seat(null, 'TOP'), me];
+    expect(planLaneChange(laneCustom, 1, [...fullTeam(1), ...wait], me, 'TOP')).toEqual({
+      ok: false,
+      error: 'recruit-lane-full',
+    });
+  });
+
+  test('자랭은 정원과 관계없이 바꾼다', () => {
+    const me = seat(1, 'TOP');
+    expect(planLaneChange(flex, 1, [seat(1, 'MID'), me], me, 'MID')).toEqual({
+      ok: true,
+      teamNo: 1,
+      promote: null,
+    });
   });
 });
 

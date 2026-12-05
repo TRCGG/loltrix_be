@@ -179,6 +179,29 @@ export interface RecruitScheduleView {
   nextStartDate: Date | null;
 }
 
+export const RECRUIT_LOG_TYPES = [
+  'CREATE',
+  'SCHEDULE_POST',
+  'UPDATE',
+  'APPLY',
+  'CANCEL',
+  'LANE_CHANGE',
+  'PROMOTE',
+  'TEAM_CONFIRM',
+  'CLOSE',
+] as const;
+export type RecruitLogType = (typeof RECRUIT_LOG_TYPES)[number];
+
+export type RecruitFieldChanges = Record<string, { from: unknown; to: unknown }>;
+
+export interface RecruitLogView {
+  type: RecruitLogType;
+  actor: MemberView | null;
+  target: MemberView | null;
+  detail: Record<string, unknown> | null;
+  createDate: Date;
+}
+
 /** 요청 주체. 권한 판정은 라우트 쪽에서 끝내고 결과만 넘긴다. */
 export interface RecruitActor {
   memberId: string;

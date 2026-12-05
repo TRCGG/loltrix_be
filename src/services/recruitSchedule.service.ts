@@ -11,7 +11,7 @@ import {
   RecruitScheduleView,
   RecruitSeries,
 } from '../types/recruit.js';
-import { recruitService } from './recruit.service.js';
+import { insertRecruitLogs, recruitService } from './recruit.service.js';
 import { closeDateOf, dueOccurrence, isTierRangeValid, nextOccurrence } from './recruitRules.js';
 
 const notFound = () =>
@@ -20,6 +20,9 @@ const notFound = () =>
     isLoggable: false,
   });
 
+/**
+ * @desc 정기 내전 서비스
+ */
 export class RecruitScheduleService {
   private async findSchedule(guildId: string, id: number, executor: DbOrTx, lock = false) {
     const query = executor
@@ -74,25 +77,36 @@ export class RecruitScheduleService {
     const occurrence = dueOccurrence(row, now);
     if (!occurrence) return row;
 
-    await tx.insert(recruit).values({
-      guildId: row.guildId,
-      scheduleId: row.id,
-      title: row.title,
-      recruitType: 'CUSTOM',
-      positionMode: row.positionMode,
-      series: row.series,
-      banPick: row.banPick,
-      startMode: 'TIME',
-      startDate: occurrence.startDate,
-      closeDate: closeDateOf('TIME', occurrence.startDate, now),
-      minTier: row.minTier,
-      maxTier: row.maxTier,
-      minGames: row.minGames,
-      prizeGiver: row.prizeGiver,
-      prizeItem: row.prizeItem,
-      createdBy: row.createdBy,
-      createDate: now,
-    });
+    const [posted] = await tx
+      .insert(recruit)
+      .values({
+        guildId: row.guildId,
+        scheduleId: row.id,
+        title: row.title,
+        recruitType: 'CUSTOM',
+        positionMode: row.positionMode,
+        series: row.series,
+        banPick: row.banPick,
+        startMode: 'TIME',
+        startDate: occurrence.startDate,
+        closeDate: closeDateOf('TIME', occurrence.startDate, now),
+        minTier: row.minTier,
+        maxTier: row.maxTier,
+        minGames: row.minGames,
+        prizeGiver: row.prizeGiver,
+        prizeItem: row.prizeItem,
+        createdBy: row.createdBy,
+        createDate: now,
+      })
+      .returning({ id: recruit.id });
+    await insertRecruitLogs(tx, [
+      {
+        recruitId: posted.id,
+        eventType: 'SCHEDULE_POST',
+        detail: { scheduleId: row.id },
+        createDate: now,
+      },
+    ]);
     const [updated] = await tx
       .update(recruitSchedule)
       .set({ lastPostDate: occurrence.dateKey })
@@ -101,6 +115,9 @@ export class RecruitScheduleService {
     return updated;
   }
 
+  /**
+   * @desc 정기 내전 목록 조회 (다음 회차 글 올림·시작 시각 포함)
+   */
   async list(guildId: string, now = new Date()) {
     const rows = await db
       .select()
@@ -110,6 +127,9 @@ export class RecruitScheduleService {
     return this.toViews(rows, now);
   }
 
+  /**
+   * @desc 정기 내전 생성. 이번 회차 글 올림 시각이 이미 지났으면 바로 올린다
+   */
   async create(guildId: string, input: RecruitScheduleInput, memberId: string, now = new Date()) {
     if (!isTierRangeValid(input.minTier, input.maxTier)) {
       throw new BusinessError('minTier cannot be higher than maxTier', 400, {
@@ -143,6 +163,9 @@ export class RecruitScheduleService {
     });
   }
 
+  /**
+   * @desc 정기 내전 수정·끄기·켜기. 앞으로 올라올 글부터 바뀐다
+   */
   async update(guildId: string, id: number, input: RecruitScheduleUpdateInput, now = new Date()) {
     return db.transaction(async (tx) => {
       const row = await this.findSchedule(guildId, id, tx, true);
@@ -174,6 +197,9 @@ export class RecruitScheduleService {
     });
   }
 
+  /**
+   * @desc 정기 내전 삭제. 이미 올라온 글은 남는다
+   */
   async remove(guildId: string, id: number) {
     const row = await this.findSchedule(guildId, id, db);
     await db
@@ -183,7 +209,10 @@ export class RecruitScheduleService {
     return { id: row.id };
   }
 
-  /** 잡에서 부른다. 정기 내전마다 따로 처리해 하나가 실패해도 나머지는 올린다. */
+  /**
+   * @desc 올릴 차례인 회차를 모두 올린다. 잡에서 부른다.
+   * 정기 내전마다 따로 처리해 하나가 실패해도 나머지는 올린다.
+   */
   async postAllDue(now = new Date()) {
     const targets = await db
       .select({ id: recruitSchedule.id, guildId: recruitSchedule.guildId })
