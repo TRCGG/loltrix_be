@@ -1,5 +1,6 @@
 import { tournamentService } from './tournament.service.js';
 import { DonationRecord } from '../types/donation.js';
+import { RiotLinkNotice } from '../types/riotLink.js';
 
 /**
  * @desc 봇에게 무언가를 게시하라고 지시하는 fire-and-forget 통지.
@@ -74,6 +75,18 @@ export class BotNotifyService {
       await this.send('/post-donation', donation);
     } catch (error) {
       console.error('[botNotify] 후원 통지 중 오류(무시):', error);
+    }
+  }
+
+  /** 롤 계정 연동 결과를 봇의 /post-riot-link로 보내 본인에게 DM을 보내게 한다. */
+  public async notifyRiotLink(
+    result: 'verified' | 'expired',
+    notice: RiotLinkNotice,
+  ): Promise<void> {
+    try {
+      await this.send('/post-riot-link', { result, ...notice });
+    } catch (error) {
+      console.error('[botNotify] 롤 계정 연동 통지 중 오류(무시):', error);
     }
   }
 }

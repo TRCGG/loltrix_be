@@ -1,6 +1,7 @@
 // types/matchParticipant.ts
 import { CustomMatch } from '../database/schema.js';
 import { DatePreset } from '../database/datePeriod.js';
+import { RiotRankView } from './riotLink.js';
 
 /** 승률 및 KDA 기본 통계 */
 export interface MatchStats {
@@ -120,6 +121,8 @@ export interface DashboardData {
   lines: LineStat[];
   mostPicks: MostPick[];
   synergy: SynergyTeammate[];
+  /** 롤 계정을 연동했고 연동 뒤 이 계정으로 리플이 올라왔을 때만 있다(같은 라이엇 ID를 남이 다시 쓰는 경우를 거른다). */
+  rank: RiotRankView | null;
 }
 
 // --- Requests & Responses ---

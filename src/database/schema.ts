@@ -997,3 +997,56 @@ export const donation = pgTable(
 );
 
 export type Donation = typeof donation.$inferSelect;
+
+export const riotLink = pgTable('riot_link', {
+  discordMemberId: varchar('discord_member_id', { length: 64 }).primaryKey(),
+  apiPuuid: varchar('api_puuid', { length: 128 }).notNull().unique(),
+  riotName: varchar('riot_name', { length: 128 }).notNull(),
+  riotNameTag: varchar('riot_name_tag', { length: 128 }).notNull(),
+  mainPosition: varchar('main_position', { length: 8 }).notNull(),
+  subPositions: varchar('sub_positions', { length: 8 }).array().notNull().default([]),
+  verifiedDate: timestamp('verified_date', { withTimezone: true }).notNull().defaultNow(),
+  soloTier: varchar('solo_tier', { length: 16 }),
+  soloDivision: varchar('solo_division', { length: 4 }),
+  soloLp: integer('solo_lp'),
+  peakTier: varchar('peak_tier', { length: 16 }),
+  peakAchievedDate: timestamp('peak_achieved_date', { withTimezone: true }),
+  rankUpdateDate: timestamp('rank_update_date', { withTimezone: true }),
+  profileIconId: integer('profile_icon_id'),
+  updateDate: timestamp('update_date', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export type RiotLink = typeof riotLink.$inferSelect;
+
+export const riotLinkChallenge = pgTable(
+  'riot_link_challenge',
+  {
+    discordMemberId: varchar('discord_member_id', { length: 64 }).primaryKey(),
+    apiPuuid: varchar('api_puuid', { length: 128 }).notNull(),
+    riotName: varchar('riot_name', { length: 128 }).notNull(),
+    riotNameTag: varchar('riot_name_tag', { length: 128 }).notNull(),
+    mainPosition: varchar('main_position', { length: 8 }).notNull(),
+    subPositions: varchar('sub_positions', { length: 8 }).array().notNull().default([]),
+    iconId: integer('icon_id').notNull(),
+    profileIconId: integer('profile_icon_id'),
+    expiresDate: timestamp('expires_date', { withTimezone: true }).notNull(),
+    lastCheckedDate: timestamp('last_checked_date', { withTimezone: true }),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('uq_riot_link_challenge_api_puuid_icon').on(t.apiPuuid, t.iconId)],
+);
+
+export type RiotLinkChallenge = typeof riotLinkChallenge.$inferSelect;
+
+export const riotPuuidMap = pgTable('riot_puuid_map', {
+  puuid: varchar('puuid', { length: 128 }).primaryKey(),
+  apiPuuid: varchar('api_puuid', { length: 128 }).notNull().unique(),
+  createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  updateDate: timestamp('update_date', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
