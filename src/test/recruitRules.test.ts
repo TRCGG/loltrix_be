@@ -157,8 +157,12 @@ describe('normalizeLane', () => {
       lane: 'ANY',
     });
   });
-  test('수동 내전·칼바람은 라인을 받지 않는다', () => {
+  test('포지션 자유·자동 배정 내전과 칼바람은 라인을 받지 않는다', () => {
     expect(normalizeLane({ recruitType: 'CUSTOM', positionMode: 'FREE' }, 'TOP')).toEqual({
+      ok: false,
+      error: 'lane-not-allowed',
+    });
+    expect(normalizeLane({ recruitType: 'CUSTOM', positionMode: 'AUTO' }, 'TOP')).toEqual({
       ok: false,
       error: 'lane-not-allowed',
     });

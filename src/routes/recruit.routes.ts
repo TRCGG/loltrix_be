@@ -204,7 +204,7 @@ router.post(
   '/:guildId/:recruitId/entries',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 신청'
-    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 자랭은 선택(생략 시 ANY), 수동 내전·칼바람은 보내지 않는다. 자리는 서버가 정한다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-wait-not-open, recruit-lane-full, recruit-full.'
+    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 자랭은 선택(생략 시 ANY), 포지션 자유·자동 배정 내전과 칼바람은 보내지 않는다. 자리는 서버가 정한다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-wait-not-open, recruit-lane-full, recruit-full.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
