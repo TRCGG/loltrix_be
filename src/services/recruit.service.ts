@@ -26,7 +26,7 @@ import {
   RecruitConfigInput,
   RecruitDetail,
   RecruitEntryView,
-  RecruitGameType,
+  RecruitType,
   RecruitLane,
   RecruitListItem,
   RecruitLockedField,
@@ -61,7 +61,7 @@ const invalid = (message: string) => fail(message, 400, 'recruit-invalid-input')
 
 type Config = {
   title: string;
-  gameType: RecruitGameType;
+  recruitType: RecruitType;
   positionMode: RecruitPositionMode | null;
   series: RecruitSeries | null;
   banPick: RecruitBanPick | null;
@@ -82,7 +82,7 @@ const CUSTOM_ONLY = ['positionMode', 'series', 'banPick'] as const;
  * 수정은 기존 값과 합친 뒤 검사하므로, 종류를 바꿀 때 예전 종류의 필드를 함께 지우지 않아도 된다.
  */
 export const resolveConfig = (
-  merged: Partial<Config> & Pick<Config, 'title' | 'gameType' | 'startMode'>,
+  merged: Partial<Config> & Pick<Config, 'title' | 'recruitType' | 'startMode'>,
   sent: Partial<Record<keyof Config, unknown>>,
 ): Config => {
   const has = (key: keyof Config) => sent[key] !== undefined && sent[key] !== null;
@@ -90,15 +90,15 @@ export const resolveConfig = (
     if (has(key)) throw invalid(`${key} is not allowed ${reason}`);
     return null;
   };
-  const isCustom = merged.gameType === 'CUSTOM';
+  const isCustom = merged.recruitType === 'CUSTOM';
   const config: Config = {
     title: merged.title,
-    gameType: merged.gameType,
+    recruitType: merged.recruitType,
     positionMode: isCustom ? (merged.positionMode ?? null) : drop('positionMode', 'unless CUSTOM'),
     series: isCustom ? (merged.series ?? null) : drop('series', 'unless CUSTOM'),
     banPick: isCustom ? (merged.banPick ?? null) : drop('banPick', 'unless CUSTOM'),
     aramSize:
-      merged.gameType === 'ARAM' ? (merged.aramSize ?? null) : drop('aramSize', 'unless ARAM'),
+      merged.recruitType === 'ARAM' ? (merged.aramSize ?? null) : drop('aramSize', 'unless ARAM'),
     startMode: merged.startMode,
     startDate:
       merged.startMode === 'TIME' ? (merged.startDate ?? null) : drop('startDate', 'for MOBASI'),
@@ -113,7 +113,7 @@ export const resolveConfig = (
       if (!config[key]) throw invalid(`${key} is required for CUSTOM`);
     });
   }
-  if (config.gameType === 'ARAM' && !config.aramSize)
+  if (config.recruitType === 'ARAM' && !config.aramSize)
     throw invalid('aramSize is required for ARAM');
   if (config.startMode === 'TIME' && !config.startDate) {
     throw invalid('startDate is required for TIME');
@@ -138,7 +138,7 @@ const toConfigPatch = (input: RecruitUpdateInput): Partial<Config> => {
 
 const configOf = (r: Recruit): Config => ({
   title: r.title,
-  gameType: r.gameType as RecruitGameType,
+  recruitType: r.recruitType as RecruitType,
   positionMode: r.positionMode as RecruitPositionMode | null,
   series: r.series as RecruitSeries | null,
   banPick: r.banPick as RecruitBanPick | null,
@@ -321,7 +321,7 @@ export class RecruitService {
       id: row.id,
       title: row.title,
       scheduleId: row.scheduleId,
-      gameType: row.gameType as RecruitGameType,
+      recruitType: row.recruitType as RecruitType,
       positionMode: row.positionMode as RecruitPositionMode | null,
       series: row.series as RecruitSeries | null,
       banPick: row.banPick as RecruitBanPick | null,
@@ -384,7 +384,7 @@ export class RecruitService {
         id: row.id,
         title: row.title,
         scheduleId: row.scheduleId,
-        gameType: row.gameType as RecruitGameType,
+        recruitType: row.recruitType as RecruitType,
         positionMode: row.positionMode as RecruitPositionMode | null,
         startMode: row.startMode as RecruitStartMode,
         startDate: row.startDate,
@@ -459,7 +459,7 @@ export class RecruitService {
 
       // 잠금이 풀려 있다는 건 남은 신청자가 없다는 뜻이다. 예전 팀 수가 남으면 새 정원에 곱해진다.
       const layoutChanged =
-        config.gameType !== current.gameType ||
+        config.recruitType !== current.recruitType ||
         config.positionMode !== current.positionMode ||
         config.aramSize !== current.aramSize;
       const [updated] = await tx
@@ -553,7 +553,7 @@ export class RecruitService {
       if (entries.some((e) => isActive(e) && e.memberId === actor.memberId)) {
         throw fail('Already applied', 409, 'entry-duplicate');
       }
-      if (row.gameType === 'CUSTOM' && row.startMode === 'TIME' && row.startDate) {
+      if (row.recruitType === 'CUSTOM' && row.startMode === 'TIME' && row.startDate) {
         await this.assertNoTimeConflict(tx, row, actor.memberId);
       }
 
@@ -614,7 +614,7 @@ export class RecruitService {
           isNull(recruitEntry.cancelDate),
           eq(recruit.guildId, row.guildId),
           ne(recruit.id, row.id),
-          eq(recruit.gameType, 'CUSTOM'),
+          eq(recruit.recruitType, 'CUSTOM'),
           eq(recruit.startMode, 'TIME'),
           gt(recruit.startDate, new Date(start - RECRUIT_TIME_CONFLICT_MS)),
           lt(recruit.startDate, new Date(start + RECRUIT_TIME_CONFLICT_MS)),

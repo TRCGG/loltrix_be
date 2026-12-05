@@ -194,7 +194,7 @@ describe('입력 검증', () => {
   test('제목은 30자까지', async () => {
     const res = await send('POST', `/recruits/${encoded}`, {
       title: 'a'.repeat(31),
-      gameType: 'FLEX',
+      recruitType: 'FLEX',
       startMode: 'MOBASI',
     });
     expect(res.status).toBe(400);

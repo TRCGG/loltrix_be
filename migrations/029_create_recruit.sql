@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS recruit (
   guild_id        VARCHAR(128)  NOT NULL,
   schedule_id     INTEGER       REFERENCES recruit_schedule (id),
   title           VARCHAR(30)   NOT NULL,
-  game_type       VARCHAR(8)    NOT NULL,
+  recruit_type    VARCHAR(8)    NOT NULL,
   position_mode   VARCHAR(8),
   series          VARCHAR(8),
   ban_pick        VARCHAR(10),

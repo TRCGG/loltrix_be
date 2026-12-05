@@ -1217,7 +1217,7 @@ export const recruit = pgTable(
     guildId: varchar('guild_id', { length: 128 }).notNull(),
     scheduleId: integer('schedule_id').references(() => recruitSchedule.id),
     title: varchar('title', { length: 30 }).notNull(),
-    gameType: varchar('game_type', { length: 8 }).notNull(),
+    recruitType: varchar('recruit_type', { length: 8 }).notNull(),
     positionMode: varchar('position_mode', { length: 8 }),
     series: varchar('series', { length: 8 }),
     banPick: varchar('ban_pick', { length: 10 }),

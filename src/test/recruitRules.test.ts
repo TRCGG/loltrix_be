@@ -13,10 +13,10 @@ import {
 } from '../services/recruitRules.js';
 
 const LANES = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'];
-const laneCustom = layoutOf({ gameType: 'CUSTOM', positionMode: 'LANE', aramSize: null });
-const freeCustom = layoutOf({ gameType: 'CUSTOM', positionMode: 'FREE', aramSize: null });
-const flex = layoutOf({ gameType: 'FLEX', positionMode: null, aramSize: null });
-const aram10 = layoutOf({ gameType: 'ARAM', positionMode: null, aramSize: 10 });
+const laneCustom = layoutOf({ recruitType: 'CUSTOM', positionMode: 'LANE', aramSize: null });
+const freeCustom = layoutOf({ recruitType: 'CUSTOM', positionMode: 'FREE', aramSize: null });
+const flex = layoutOf({ recruitType: 'FLEX', positionMode: null, aramSize: null });
+const aram10 = layoutOf({ recruitType: 'ARAM', positionMode: null, aramSize: 10 });
 
 let nextId = 1;
 const seat = (teamNo: number | null, lane: string | null): SeatedEntry => {
@@ -145,24 +145,24 @@ describe('pickPromotion', () => {
 });
 
 describe('normalizeLane', () => {
-  const lane = { gameType: 'CUSTOM', positionMode: 'LANE' };
+  const lane = { recruitType: 'CUSTOM', positionMode: 'LANE' };
   test('포지션 선택 내전은 라인 필수, ANY 불가', () => {
     expect(normalizeLane(lane, undefined)).toEqual({ ok: false, error: 'lane-required' });
     expect(normalizeLane(lane, 'ANY')).toEqual({ ok: false, error: 'lane-invalid' });
     expect(normalizeLane(lane, 'ADC')).toEqual({ ok: true, lane: 'ADC' });
   });
   test('자랭은 생략하면 ANY', () => {
-    expect(normalizeLane({ gameType: 'FLEX', positionMode: null }, undefined)).toEqual({
+    expect(normalizeLane({ recruitType: 'FLEX', positionMode: null }, undefined)).toEqual({
       ok: true,
       lane: 'ANY',
     });
   });
   test('수동 내전·칼바람은 라인을 받지 않는다', () => {
-    expect(normalizeLane({ gameType: 'CUSTOM', positionMode: 'FREE' }, 'TOP')).toEqual({
+    expect(normalizeLane({ recruitType: 'CUSTOM', positionMode: 'FREE' }, 'TOP')).toEqual({
       ok: false,
       error: 'lane-not-allowed',
     });
-    expect(normalizeLane({ gameType: 'ARAM', positionMode: null }, undefined)).toEqual({
+    expect(normalizeLane({ recruitType: 'ARAM', positionMode: null }, undefined)).toEqual({
       ok: true,
       lane: null,
     });

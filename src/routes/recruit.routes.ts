@@ -22,7 +22,7 @@ import {
   RECRUIT_BAN_PICKS,
   RECRUIT_CANCEL_REASON_MAX,
   RECRUIT_DAYS,
-  RECRUIT_GAME_TYPES,
+  RECRUIT_TYPES,
   RECRUIT_LANES,
   RECRUIT_LIST_MAX_LIMIT,
   RECRUIT_MIN_GAMES_MAX,
@@ -51,7 +51,7 @@ const prizeItem = z.string().trim().max(RECRUIT_PRIZE_ITEM_MAX).nullish();
 
 const recruitFields = {
   title,
-  gameType: z.enum(RECRUIT_GAME_TYPES),
+  recruitType: z.enum(RECRUIT_TYPES),
   positionMode: z.enum(RECRUIT_POSITION_MODES).nullish(),
   series: z.enum(RECRUIT_SERIES).nullish(),
   banPick: z.enum(RECRUIT_BAN_PICKS).nullish(),
@@ -180,7 +180,7 @@ router.patch(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 수정'
-    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 gameType·positionMode·aramSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
+    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
