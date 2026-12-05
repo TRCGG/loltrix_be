@@ -1,0 +1,672 @@
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm';
+import { db, DbOrTx } from '../database/connectionPool.js';
+import {
+  customMatch,
+  discordGuildMember,
+  discordMember,
+  matchParticipant,
+  Recruit,
+  recruit,
+  RecruitEntry,
+  recruitEntry,
+  riotAccount,
+  riotLink,
+  riotPuuidMap,
+} from '../database/schema.js';
+import { mainAccountMap, subAccountLink } from '../database/subAccountLink.js';
+import { BusinessError } from '../types/error.js';
+import {
+  MemberView,
+  MyEntryView,
+  RECRUIT_LOCKED_FIELDS,
+  RECRUIT_TIME_CONFLICT_MS,
+  RecruitActor,
+  RecruitBanPick,
+  RecruitCancelView,
+  RecruitConfigInput,
+  RecruitDetail,
+  RecruitEntryView,
+  RecruitGameType,
+  RecruitLane,
+  RecruitListItem,
+  RecruitLockedField,
+  RecruitPositionMode,
+  RecruitSeries,
+  RecruitStartMode,
+  RecruitUpdateInput,
+} from '../types/recruit.js';
+import {
+  closeDateOf,
+  isFull,
+  isStartDateAllowed,
+  isTierEligible,
+  isTierRangeValid,
+  layoutOf,
+  normalizeLane,
+  pickPromotion,
+  placeEntry,
+  SeatedEntry,
+} from './recruitRules.js';
+
+// mmrBatch의 단일 키(bigint)와 겹치지 않도록 두 개짜리(int4, int4) 키 공간을 쓴다.
+const MEMBER_LOCK_CLASS = 359_001;
+
+const fail = (message: string, status: number, type: string) =>
+  new BusinessError(message, status, { type, isLoggable: false });
+
+const recruitNotFound = () => fail('Recruit not found', 404, 'recruit-not-found');
+const forbidden = () => fail('You cannot manage this recruit', 403, 'recruit-forbidden');
+const closed = () => fail('This recruit is closed', 409, 'recruit-closed');
+const invalid = (message: string) => fail(message, 400, 'recruit-invalid-input');
+
+type Config = {
+  title: string;
+  gameType: RecruitGameType;
+  positionMode: RecruitPositionMode | null;
+  series: RecruitSeries | null;
+  banPick: RecruitBanPick | null;
+  aramSize: number | null;
+  startMode: RecruitStartMode;
+  startDate: Date | null;
+  minTier: string | null;
+  maxTier: string | null;
+  minGames: number;
+  prizeGiver: string | null;
+  prizeItem: string | null;
+};
+
+const CUSTOM_ONLY = ['positionMode', 'series', 'banPick'] as const;
+
+/**
+ * 종류·시작 방식에 맞지 않는 필드는 비운다. 단, 요청이 그 필드를 직접 보냈으면 잘못 보낸 것이라 400이다.
+ * 수정은 기존 값과 합친 뒤 검사하므로, 종류를 바꿀 때 예전 종류의 필드를 함께 지우지 않아도 된다.
+ */
+export const resolveConfig = (
+  merged: Partial<Config> & Pick<Config, 'title' | 'gameType' | 'startMode'>,
+  sent: Partial<Record<keyof Config, unknown>>,
+): Config => {
+  const has = (key: keyof Config) => sent[key] !== undefined && sent[key] !== null;
+  const drop = (key: keyof Config, reason: string) => {
+    if (has(key)) throw invalid(`${key} is not allowed ${reason}`);
+    return null;
+  };
+  const isCustom = merged.gameType === 'CUSTOM';
+  const config: Config = {
+    title: merged.title,
+    gameType: merged.gameType,
+    positionMode: isCustom ? (merged.positionMode ?? null) : drop('positionMode', 'unless CUSTOM'),
+    series: isCustom ? (merged.series ?? null) : drop('series', 'unless CUSTOM'),
+    banPick: isCustom ? (merged.banPick ?? null) : drop('banPick', 'unless CUSTOM'),
+    aramSize:
+      merged.gameType === 'ARAM' ? (merged.aramSize ?? null) : drop('aramSize', 'unless ARAM'),
+    startMode: merged.startMode,
+    startDate:
+      merged.startMode === 'TIME' ? (merged.startDate ?? null) : drop('startDate', 'for MOBASI'),
+    minTier: merged.minTier ?? null,
+    maxTier: merged.maxTier ?? null,
+    minGames: merged.minGames ?? 0,
+    prizeGiver: merged.prizeGiver ?? null,
+    prizeItem: merged.prizeItem ?? null,
+  };
+  if (isCustom) {
+    CUSTOM_ONLY.forEach((key) => {
+      if (!config[key]) throw invalid(`${key} is required for CUSTOM`);
+    });
+  }
+  if (config.gameType === 'ARAM' && !config.aramSize)
+    throw invalid('aramSize is required for ARAM');
+  if (config.startMode === 'TIME' && !config.startDate) {
+    throw invalid('startDate is required for TIME');
+  }
+  if (!isTierRangeValid(config.minTier, config.maxTier)) {
+    throw invalid('minTier cannot be higher than maxTier');
+  }
+  return config;
+};
+
+const toConfigPatch = (input: RecruitUpdateInput): Partial<Config> => {
+  const patch: Partial<Config> = {};
+  (Object.keys(input) as (keyof RecruitUpdateInput)[]).forEach((key) => {
+    const value = input[key];
+    if (value === undefined) return;
+    if (key === 'startDate') patch.startDate = value ? new Date(value as string) : null;
+    else if (key === 'minGames') patch.minGames = (value as number | null) ?? 0;
+    else (patch as Record<string, unknown>)[key] = value;
+  });
+  return patch;
+};
+
+const configOf = (r: Recruit): Config => ({
+  title: r.title,
+  gameType: r.gameType as RecruitGameType,
+  positionMode: r.positionMode as RecruitPositionMode | null,
+  series: r.series as RecruitSeries | null,
+  banPick: r.banPick as RecruitBanPick | null,
+  aramSize: r.aramSize,
+  startMode: r.startMode as RecruitStartMode,
+  startDate: r.startDate,
+  minTier: r.minTier,
+  maxTier: r.maxTier,
+  minGames: r.minGames,
+  prizeGiver: r.prizeGiver,
+  prizeItem: r.prizeItem,
+});
+
+const isClosedAt = (r: Pick<Recruit, 'closeDate'>, now: Date) =>
+  r.closeDate.getTime() <= now.getTime();
+
+const isActive = (e: RecruitEntry) => e.cancelDate === null;
+
+const seated = (entries: RecruitEntry[]): SeatedEntry[] =>
+  entries.filter(isActive).map((e) => ({ id: e.id, teamNo: e.teamNo, lane: e.lane, seq: e.seq }));
+
+type Profile = { displayName: string; avatarUrl: string | null };
+type RiotInfo = {
+  riotName: string;
+  riotTag: string;
+  soloTier: string | null;
+  soloDivision: string | null;
+};
+
+export class RecruitService {
+  async loadProfiles(guildId: string, memberIds: string[], executor: DbOrTx = db) {
+    const ids = [...new Set(memberIds)];
+    const profiles = new Map<string, Profile>();
+    if (ids.length === 0) return profiles;
+    const rows = await executor
+      .select({
+        id: discordMember.id,
+        displayName: discordMember.displayName,
+        avatarUrl: discordMember.avatarUrl,
+        nickname: discordGuildMember.nickname,
+      })
+      .from(discordMember)
+      .leftJoin(
+        discordGuildMember,
+        and(
+          eq(discordGuildMember.memberId, discordMember.id),
+          eq(discordGuildMember.guildId, guildId),
+          eq(discordGuildMember.isDeleted, false),
+        ),
+      )
+      .where(inArray(discordMember.id, ids));
+    rows.forEach((row) =>
+      profiles.set(row.id, {
+        displayName: row.nickname ?? row.displayName ?? row.id,
+        avatarUrl: row.avatarUrl,
+      }),
+    );
+    return profiles;
+  }
+
+  private async loadRiotInfo(memberIds: string[], executor: DbOrTx = db) {
+    const ids = [...new Set(memberIds)];
+    const info = new Map<string, RiotInfo>();
+    if (ids.length === 0) return info;
+    const rows = await executor
+      .select({
+        memberId: riotLink.discordMemberId,
+        riotName: riotLink.riotName,
+        riotTag: riotLink.riotNameTag,
+        soloTier: riotLink.soloTier,
+        soloDivision: riotLink.soloDivision,
+      })
+      .from(riotLink)
+      .where(inArray(riotLink.discordMemberId, ids));
+    rows.forEach(({ memberId, ...rest }) => info.set(memberId, rest));
+    return info;
+  }
+
+  private async findRecruit(guildId: string, id: number, executor: DbOrTx = db, lock = false) {
+    const query = executor
+      .select()
+      .from(recruit)
+      .where(and(eq(recruit.id, id), eq(recruit.guildId, guildId)));
+    const [row] = await (lock ? query.for('update') : query);
+    if (!row) throw recruitNotFound();
+    return row;
+  }
+
+  private async findEntries(recruitIds: number[], executor: DbOrTx = db) {
+    if (recruitIds.length === 0) return [];
+    return executor
+      .select()
+      .from(recruitEntry)
+      .where(inArray(recruitEntry.recruitId, recruitIds))
+      .orderBy(asc(recruitEntry.seq));
+  }
+
+  async getDetail(
+    guildId: string,
+    id: number,
+    actor: RecruitActor,
+    now = new Date(),
+    executor: DbOrTx = db,
+  ): Promise<RecruitDetail> {
+    const row = await this.findRecruit(guildId, id, executor);
+    const entries = await this.findEntries([row.id], executor);
+    return this.buildDetail(row, entries, actor, now, executor);
+  }
+
+  private async buildDetail(
+    row: Recruit,
+    entries: RecruitEntry[],
+    actor: RecruitActor,
+    now: Date,
+    executor: DbOrTx,
+  ): Promise<RecruitDetail> {
+    const layout = layoutOf(row);
+    const active = entries.filter(isActive);
+    const cancelled = entries.filter((e) => !isActive(e));
+    const memberIds = [
+      row.createdBy,
+      ...entries.map((e) => e.memberId),
+      ...cancelled.flatMap((e) => (e.cancelledBy ? [e.cancelledBy] : [])),
+    ];
+    const [profiles, riot] = await Promise.all([
+      this.loadProfiles(row.guildId, memberIds, executor),
+      this.loadRiotInfo(
+        active.map((e) => e.memberId),
+        executor,
+      ),
+    ]);
+    const memberView = (memberId: string): MemberView => ({
+      memberId,
+      displayName: profiles.get(memberId)?.displayName ?? memberId,
+    });
+    const entryView = (e: RecruitEntry): RecruitEntryView => {
+      const r = riot.get(e.memberId);
+      return {
+        entryId: e.id,
+        order: e.seq,
+        memberId: e.memberId,
+        displayName: memberView(e.memberId).displayName,
+        avatarUrl: profiles.get(e.memberId)?.avatarUrl ?? null,
+        riotName: r?.riotName ?? null,
+        riotTag: r?.riotTag ?? null,
+        soloTier: r?.soloTier ?? null,
+        soloDivision: r?.soloDivision ?? null,
+        lane: e.lane as RecruitLane | null,
+        applyDate: e.applyDate,
+        isMe: e.memberId === actor.memberId,
+      };
+    };
+
+    const seats = seated(entries);
+    const teams = Array.from({ length: row.teamCount }, (_, i) => i + 1).map((teamNo) => ({
+      teamNo,
+      isFull: isFull(layout, seats, teamNo),
+      entries: active.filter((e) => e.teamNo === teamNo).map(entryView),
+    }));
+    const cancels: RecruitCancelView[] = cancelled
+      .sort(
+        (a, b) =>
+          (b.cancelDate as Date).getTime() - (a.cancelDate as Date).getTime() || b.id - a.id,
+      )
+      .map((e) => ({
+        memberId: e.memberId,
+        displayName: memberView(e.memberId).displayName,
+        lane: e.lane as RecruitLane | null,
+        teamNo: e.teamNo,
+        reason: e.cancelReason ?? '',
+        cancelledBy: e.cancelledBy ? memberView(e.cancelledBy) : null,
+        cancelDate: e.cancelDate as Date,
+      }));
+    const mine = active.find((e) => e.memberId === actor.memberId);
+    const myEntry: MyEntryView | null = mine
+      ? { entryId: mine.id, order: mine.seq, teamNo: mine.teamNo, lane: mine.lane as RecruitLane }
+      : null;
+
+    return {
+      id: row.id,
+      title: row.title,
+      scheduleId: row.scheduleId,
+      gameType: row.gameType as RecruitGameType,
+      positionMode: row.positionMode as RecruitPositionMode | null,
+      series: row.series as RecruitSeries | null,
+      banPick: row.banPick as RecruitBanPick | null,
+      aramSize: row.aramSize,
+      startMode: row.startMode as RecruitStartMode,
+      startDate: row.startDate,
+      closeDate: row.closeDate,
+      isClosed: isClosedAt(row, now),
+      condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
+      prize:
+        row.prizeGiver || row.prizeItem ? { giver: row.prizeGiver, item: row.prizeItem } : null,
+      createdBy: memberView(row.createdBy),
+      teams,
+      wait:
+        layout.hasWait && row.waitOpen
+          ? { entries: active.filter((e) => e.teamNo === null).map(entryView) }
+          : null,
+      cancels,
+      me: {
+        entry: myEntry,
+        canEdit: actor.isManager || row.createdBy === actor.memberId,
+        canCancelOthers: actor.isManager,
+      },
+      lockedFields: active.length > 0 ? [...RECRUIT_LOCKED_FIELDS] : [],
+    };
+  }
+
+  async list(
+    guildId: string,
+    status: 'open' | 'closed',
+    limit: number,
+    memberId: string,
+    now = new Date(),
+  ): Promise<RecruitListItem[]> {
+    const rows =
+      status === 'open'
+        ? await db
+            .select()
+            .from(recruit)
+            .where(and(eq(recruit.guildId, guildId), gt(recruit.closeDate, now)))
+            .orderBy(sql`COALESCE(${recruit.startDate}, ${recruit.createDate})`, asc(recruit.id))
+        : await db
+            .select()
+            .from(recruit)
+            .where(and(eq(recruit.guildId, guildId), lte(recruit.closeDate, now)))
+            .orderBy(desc(recruit.closeDate), desc(recruit.id))
+            .limit(limit);
+    const entries = (await this.findEntries(rows.map((r) => r.id))).filter(isActive);
+
+    return rows.map((row) => {
+      const layout = layoutOf(row);
+      const own = entries.filter((e) => e.recruitId === row.id);
+      const seats = seated(own);
+      const mine = own.find((e) => e.memberId === memberId);
+      let fullTeamCount = 0;
+      for (let teamNo = 1; teamNo <= row.teamCount; teamNo += 1) {
+        if (isFull(layout, seats, teamNo)) fullTeamCount += 1;
+      }
+      return {
+        id: row.id,
+        title: row.title,
+        scheduleId: row.scheduleId,
+        gameType: row.gameType as RecruitGameType,
+        positionMode: row.positionMode as RecruitPositionMode | null,
+        startMode: row.startMode as RecruitStartMode,
+        startDate: row.startDate,
+        closeDate: row.closeDate,
+        isClosed: isClosedAt(row, now),
+        entryCount: own.length,
+        fullTeamCount,
+        capacity: layout.capacity,
+        myEntry: mine ? { teamNo: mine.teamNo, lane: mine.lane as RecruitLane | null } : null,
+      };
+    });
+  }
+
+  async create(
+    guildId: string,
+    input: RecruitConfigInput,
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    const config = resolveConfig(toConfigPatch(input) as Config, input);
+    if (config.startDate && !isStartDateAllowed(config.startDate, now)) {
+      throw invalid('startDate must be later than now and within the day after tomorrow (KST)');
+    }
+    const [row] = await db
+      .insert(recruit)
+      .values({
+        guildId,
+        ...config,
+        closeDate: closeDateOf(config.startMode, config.startDate, now),
+        createdBy: actor.memberId,
+        createDate: now,
+      })
+      .returning();
+    return this.buildDetail(row, [], actor, now, db);
+  }
+
+  async update(
+    guildId: string,
+    id: number,
+    input: RecruitUpdateInput,
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    return db.transaction(async (tx) => {
+      const row = await this.findRecruit(guildId, id, tx, true);
+      if (!actor.isManager && row.createdBy !== actor.memberId) throw forbidden();
+      if (isClosedAt(row, now)) throw closed();
+
+      const current = configOf(row);
+      const patch = toConfigPatch(input);
+      const entries = await this.findEntries([row.id], tx);
+      if (entries.some(isActive)) {
+        const changed = RECRUIT_LOCKED_FIELDS.filter(
+          (key: RecruitLockedField) => patch[key] !== undefined && patch[key] !== current[key],
+        );
+        if (changed.length > 0) {
+          throw fail(
+            `Cannot change ${changed.join(', ')} while there are entries`,
+            409,
+            'recruit-field-locked',
+          );
+        }
+      }
+
+      const config = resolveConfig({ ...current, ...patch }, input);
+      const startChanged =
+        config.startMode !== current.startMode ||
+        config.startDate?.getTime() !== current.startDate?.getTime();
+      if (startChanged && config.startDate && !isStartDateAllowed(config.startDate, now)) {
+        throw invalid('startDate must be later than now and within the day after tomorrow (KST)');
+      }
+
+      // 잠금이 풀려 있다는 건 남은 신청자가 없다는 뜻이다. 예전 팀 수가 남으면 새 정원에 곱해진다.
+      const layoutChanged =
+        config.gameType !== current.gameType ||
+        config.positionMode !== current.positionMode ||
+        config.aramSize !== current.aramSize;
+      const [updated] = await tx
+        .update(recruit)
+        .set({
+          ...config,
+          closeDate: closeDateOf(config.startMode, config.startDate, row.createDate),
+          ...(layoutChanged ? { teamCount: 1, waitOpen: false } : {}),
+        })
+        .where(eq(recruit.id, row.id))
+        .returning();
+      return this.buildDetail(updated, entries, actor, now, tx);
+    });
+  }
+
+  async remove(guildId: string, id: number, actor: RecruitActor): Promise<{ id: number }> {
+    const row = await this.findRecruit(guildId, id);
+    if (!actor.isManager && row.createdBy !== actor.memberId) throw forbidden();
+    await db.delete(recruit).where(eq(recruit.id, row.id));
+    return { id: row.id };
+  }
+
+  /** 연동 계정의 그 클랜 일반내전 판수. 같은 클랜에 연결된 부캐 기록도 합친다. */
+  async countCustomGames(guildId: string, playerCode: string | null, executor: DbOrTx = db) {
+    if (!playerCode) return 0;
+    const main = (await mainAccountMap(guildId, [playerCode], executor)).get(playerCode) as string;
+    const link = subAccountLink('recruit_games_link', guildId, matchParticipant.playerCode);
+    const [row] = await executor
+      .select({ count: sql<number>`COUNT(DISTINCT ${customMatch.id})::int` })
+      .from(matchParticipant)
+      .innerJoin(customMatch, eq(customMatch.id, matchParticipant.customMatchId))
+      .where(
+        and(
+          eq(customMatch.guildId, guildId),
+          eq(customMatch.gameType, '1'),
+          eq(customMatch.isDeleted, false),
+          eq(matchParticipant.isDeleted, false),
+          link.isPlayer(main),
+        ),
+      );
+    return row?.count ?? 0;
+  }
+
+  private async findLinkedAccount(memberId: string, executor: DbOrTx) {
+    const [row] = await executor
+      .select({ soloTier: riotLink.soloTier, playerCode: riotAccount.playerCode })
+      .from(riotLink)
+      .leftJoin(riotPuuidMap, eq(riotPuuidMap.apiPuuid, riotLink.apiPuuid))
+      .leftJoin(
+        riotAccount,
+        and(eq(riotAccount.puuid, riotPuuidMap.puuid), eq(riotAccount.isDeleted, false)),
+      )
+      .where(eq(riotLink.discordMemberId, memberId));
+    return row ?? null;
+  }
+
+  async apply(
+    guildId: string,
+    id: number,
+    laneInput: string | undefined,
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    return db.transaction(async (tx) => {
+      // 같은 사람의 두 신청이 서로의 시간 겹침을 못 보고 둘 다 들어가지 않게, 모집 잠금보다 먼저 잡는다.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(${MEMBER_LOCK_CLASS}::int, hashtext(${actor.memberId}))`,
+      );
+      const row = await this.findRecruit(guildId, id, tx, true);
+      if (isClosedAt(row, now)) throw closed();
+      const lane = normalizeLane(row, laneInput);
+      if (!lane.ok) throw invalid(`lane: ${lane.error}`);
+
+      const account = await this.findLinkedAccount(actor.memberId, tx);
+      if (!account) throw fail('Link your Riot account first', 403, 'riot-link-required');
+      if (!isTierEligible(row, account.soloTier)) {
+        throw fail('Your solo tier does not meet the condition', 403, 'recruit-tier-not-eligible');
+      }
+      if (row.minGames > 0) {
+        const games = await this.countCustomGames(guildId, account.playerCode, tx);
+        if (games < row.minGames) {
+          throw fail(
+            `Requires ${row.minGames} custom games in this clan (you have ${games})`,
+            403,
+            'recruit-games-not-eligible',
+          );
+        }
+      }
+
+      const entries = await this.findEntries([row.id], tx);
+      if (entries.some((e) => isActive(e) && e.memberId === actor.memberId)) {
+        throw fail('Already applied', 409, 'entry-duplicate');
+      }
+      if (row.gameType === 'CUSTOM' && row.startMode === 'TIME' && row.startDate) {
+        await this.assertNoTimeConflict(tx, row, actor.memberId);
+      }
+
+      const layout = layoutOf(row);
+      const placement = placeEntry(layout, row, seated(entries), lane.lane);
+      if (!placement.ok) {
+        const messages = {
+          'recruit-full': 'This recruit is full',
+          'recruit-wait-not-open': 'The wait list opens after team 1 is full',
+          'recruit-lane-full': 'This lane is full',
+        };
+        throw fail(messages[placement.error], 409, placement.error);
+      }
+
+      const seq = row.entrySeq + 1;
+      await tx.insert(recruitEntry).values({
+        recruitId: row.id,
+        memberId: actor.memberId,
+        lane: lane.lane,
+        teamNo: placement.teamNo,
+        seq,
+        applyDate: now,
+      });
+      if (placement.promoteWaitTo !== null) {
+        await tx
+          .update(recruitEntry)
+          .set({ teamNo: placement.promoteWaitTo })
+          .where(
+            and(
+              eq(recruitEntry.recruitId, row.id),
+              isNull(recruitEntry.cancelDate),
+              isNull(recruitEntry.teamNo),
+            ),
+          );
+      }
+      const [updated] = await tx
+        .update(recruit)
+        .set({
+          entrySeq: seq,
+          waitOpen: placement.waitOpen,
+          teamCount: placement.promoteWaitTo ?? row.teamCount,
+        })
+        .where(eq(recruit.id, row.id))
+        .returning();
+      return this.buildDetail(updated, await this.findEntries([row.id], tx), actor, now, tx);
+    });
+  }
+
+  private async assertNoTimeConflict(tx: DbOrTx, row: Recruit, memberId: string) {
+    const start = (row.startDate as Date).getTime();
+    const [conflict] = await tx
+      .select({ title: recruit.title, startDate: recruit.startDate })
+      .from(recruitEntry)
+      .innerJoin(recruit, eq(recruit.id, recruitEntry.recruitId))
+      .where(
+        and(
+          eq(recruitEntry.memberId, memberId),
+          isNull(recruitEntry.cancelDate),
+          eq(recruit.guildId, row.guildId),
+          ne(recruit.id, row.id),
+          eq(recruit.gameType, 'CUSTOM'),
+          eq(recruit.startMode, 'TIME'),
+          gt(recruit.startDate, new Date(start - RECRUIT_TIME_CONFLICT_MS)),
+          lt(recruit.startDate, new Date(start + RECRUIT_TIME_CONFLICT_MS)),
+        ),
+      )
+      .limit(1);
+    if (conflict) {
+      throw fail(
+        `Already applied to "${conflict.title}" starting at ${(conflict.startDate as Date).toISOString()}`,
+        409,
+        'recruit-time-conflict',
+      );
+    }
+  }
+
+  async cancel(
+    guildId: string,
+    id: number,
+    input: { reason: string; memberId?: string },
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    const target = input.memberId ?? actor.memberId;
+    if (target !== actor.memberId && !actor.isManager) throw forbidden();
+
+    return db.transaction(async (tx) => {
+      const row = await this.findRecruit(guildId, id, tx, true);
+      if (isClosedAt(row, now)) throw closed();
+      const entries = await this.findEntries([row.id], tx);
+      const entry = entries.find((e) => isActive(e) && e.memberId === target);
+      if (!entry) throw fail('Entry not found', 404, 'entry-not-found');
+
+      await tx
+        .update(recruitEntry)
+        .set({
+          cancelDate: now,
+          cancelReason: input.reason,
+          cancelledBy: target === actor.memberId ? null : actor.memberId,
+        })
+        .where(eq(recruitEntry.id, entry.id));
+
+      const remaining = seated(entries).filter((e) => e.id !== entry.id);
+      const promoted = pickPromotion(layoutOf(row), remaining, entry);
+      if (promoted) {
+        await tx
+          .update(recruitEntry)
+          .set({ teamNo: entry.teamNo })
+          .where(eq(recruitEntry.id, promoted.id));
+      }
+      return this.buildDetail(row, await this.findEntries([row.id], tx), actor, now, tx);
+    });
+  }
+}
+
+export const recruitService = new RecruitService();

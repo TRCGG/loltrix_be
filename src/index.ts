@@ -16,6 +16,7 @@ import apiRoutes from './routes/index.js';
 import { startTournamentPolling } from './jobs/tournamentPolling.job.js';
 import { startRiotLinkPolling } from './jobs/riotLinkPolling.job.js';
 import { startRiotRankRefresh } from './jobs/riotRankRefresh.job.js';
+import { startRecruitSchedule } from './jobs/recruitSchedule.job.js';
 
 // Define currentDirname for ES modules
 const currentFilename = fileURLToPath(import.meta.url);
@@ -100,5 +101,7 @@ if (process.env.RIOT_API_KEY) {
 } else {
   console.warn('RIOT_API_KEY 미설정 — 토너먼트·롤 계정 연동·티어 갱신 잡을 시작하지 않습니다.');
 }
+
+startRecruitSchedule();
 
 export default app;

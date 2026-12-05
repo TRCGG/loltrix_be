@@ -1,0 +1,76 @@
+-- 게임모집. 정기 내전은 삭제해도 이미 올린 글이 schedule_id로 가리키므로 소프트 삭제한다.
+-- last_post_date는 마지막으로 글을 올린 회차의 시작일(KST)이다. 시작 시각을 바꿔도 같은 날 회차가
+-- 두 번 올라오지 않고, 올린 글을 지워도 그 회차가 다시 올라오지 않게 하는 기준이다.
+CREATE TABLE IF NOT EXISTS recruit_schedule (
+  id              SERIAL        PRIMARY KEY,
+  guild_id        VARCHAR(128)  NOT NULL,
+  title           VARCHAR(30)   NOT NULL,
+  position_mode   VARCHAR(8)    NOT NULL,
+  series          VARCHAR(8)    NOT NULL,
+  ban_pick        VARCHAR(10)   NOT NULL,
+  days            VARCHAR(3)[]  NOT NULL,
+  start_time      VARCHAR(5)    NOT NULL,
+  min_tier        VARCHAR(16),
+  max_tier        VARCHAR(16),
+  min_games       SMALLINT      NOT NULL DEFAULT 0,
+  prize_giver     VARCHAR(20),
+  prize_item      VARCHAR(30),
+  is_active       BOOLEAN       NOT NULL DEFAULT TRUE,
+  last_post_date  DATE,
+  created_by      VARCHAR(64)   NOT NULL,
+  create_date     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  update_date     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  is_deleted      BOOLEAN       NOT NULL DEFAULT FALSE
+);
+
+CREATE INDEX IF NOT EXISTS idx_recruit_schedule_guild ON recruit_schedule (guild_id) WHERE is_deleted = FALSE;
+
+-- team_count·wait_open은 한 번 늘거나 열리면 되돌리지 않는다. 팀원이 모두 취소해도 그 팀 번호는 남고,
+-- 1팀이 한 번 다 찬 뒤에는 빈자리가 생겨도 대기 칸이 열린 채로 둔다.
+CREATE TABLE IF NOT EXISTS recruit (
+  id              SERIAL        PRIMARY KEY,
+  guild_id        VARCHAR(128)  NOT NULL,
+  schedule_id     INTEGER       REFERENCES recruit_schedule (id),
+  title           VARCHAR(30)   NOT NULL,
+  game_type       VARCHAR(8)    NOT NULL,
+  position_mode   VARCHAR(8),
+  series          VARCHAR(8),
+  ban_pick        VARCHAR(10),
+  aram_size       SMALLINT,
+  start_mode      VARCHAR(8)    NOT NULL,
+  start_date      TIMESTAMPTZ,
+  close_date      TIMESTAMPTZ   NOT NULL,
+  min_tier        VARCHAR(16),
+  max_tier        VARCHAR(16),
+  min_games       SMALLINT      NOT NULL DEFAULT 0,
+  prize_giver     VARCHAR(20),
+  prize_item      VARCHAR(30),
+  team_count      SMALLINT      NOT NULL DEFAULT 1,
+  wait_open       BOOLEAN       NOT NULL DEFAULT FALSE,
+  entry_seq       INTEGER       NOT NULL DEFAULT 0,
+  created_by      VARCHAR(64)   NOT NULL,
+  create_date     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  update_date     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_recruit_guild_close ON recruit (guild_id, close_date);
+
+-- team_no가 NULL이면 대기 칸이다. 취소해도 행을 지우지 않고 cancel_date를 채운다.
+-- cancelled_by는 운영진이 남의 신청을 취소했을 때만 채운다.
+CREATE TABLE IF NOT EXISTS recruit_entry (
+  id              SERIAL        PRIMARY KEY,
+  recruit_id      INTEGER       NOT NULL REFERENCES recruit (id) ON DELETE CASCADE,
+  member_id       VARCHAR(64)   NOT NULL,
+  lane            VARCHAR(4),
+  team_no         SMALLINT,
+  seq             INTEGER       NOT NULL,
+  apply_date      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  cancel_date     TIMESTAMPTZ,
+  cancel_reason   VARCHAR(50),
+  cancelled_by    VARCHAR(64)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_recruit_entry_active_member
+  ON recruit_entry (recruit_id, member_id) WHERE cancel_date IS NULL;
+CREATE INDEX IF NOT EXISTS idx_recruit_entry_active_member
+  ON recruit_entry (member_id) WHERE cancel_date IS NULL;
