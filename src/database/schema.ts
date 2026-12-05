@@ -18,6 +18,7 @@ import {
   date,
 } from 'drizzle-orm/pg-core';
 import { sql, relations } from 'drizzle-orm';
+import type { RecruitLogType } from '../types/recruit.js';
 
 export const guild = pgTable('guild', {
   id: varchar('id', { length: 128 }).primaryKey(),
@@ -1272,3 +1273,21 @@ export const recruitEntry = pgTable(
 );
 
 export type RecruitEntry = typeof recruitEntry.$inferSelect;
+
+export const recruitLog = pgTable(
+  'recruit_log',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 16 }).$type<RecruitLogType>().notNull(),
+    actorMemberId: varchar('actor_member_id', { length: 64 }),
+    targetMemberId: varchar('target_member_id', { length: 64 }),
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_recruit_log_recruit').on(t.recruitId, t.id)],
+);
+
+export type InsertRecruitLog = typeof recruitLog.$inferInsert;

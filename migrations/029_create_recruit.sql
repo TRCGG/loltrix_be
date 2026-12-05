@@ -74,3 +74,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_recruit_entry_active_member
   ON recruit_entry (recruit_id, member_id) WHERE cancel_date IS NULL;
 CREATE INDEX IF NOT EXISTS idx_recruit_entry_active_member
   ON recruit_entry (member_id) WHERE cancel_date IS NULL;
+
+-- 모집 참가 로그. actor_member_id가 NULL이면 서버가 한 일(대기 승격·팀 확정·정기 내전 게시)이다.
+-- 마감은 close_date로 정해지므로 저장하지 않고 조회할 때 붙인다.
+CREATE TABLE IF NOT EXISTS recruit_log (
+  id                SERIAL        PRIMARY KEY,
+  recruit_id        INTEGER       NOT NULL REFERENCES recruit (id) ON DELETE CASCADE,
+  event_type        VARCHAR(16)   NOT NULL,
+  actor_member_id   VARCHAR(64),
+  target_member_id  VARCHAR(64),
+  detail            JSONB,
+  create_date       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_recruit_log_recruit ON recruit_log (recruit_id, id);

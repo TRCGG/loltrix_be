@@ -5,10 +5,12 @@ import {
   discordGuildMember,
   discordMember,
   matchParticipant,
+  InsertRecruitLog,
   Recruit,
   recruit,
   RecruitEntry,
   recruitEntry,
+  recruitLog,
   riotAccount,
   riotLink,
   riotPuuidMap,
@@ -26,6 +28,8 @@ import {
   RecruitConfigInput,
   RecruitDetail,
   RecruitEntryView,
+  RecruitFieldChanges,
+  RecruitLogView,
   RecruitType,
   RecruitLane,
   RecruitListItem,
@@ -45,6 +49,7 @@ import {
   normalizeLane,
   pickPromotion,
   placeEntry,
+  planLaneChange,
   SeatedEntry,
 } from './recruitRules.js';
 
@@ -78,7 +83,7 @@ type Config = {
 const CUSTOM_ONLY = ['positionMode', 'series', 'banPick'] as const;
 
 /**
- * 종류·시작 방식에 맞지 않는 필드는 비운다. 단, 요청이 그 필드를 직접 보냈으면 잘못 보낸 것이라 400이다.
+ * @desc 종류·시작 방식에 맞지 않는 필드는 비운다. 단, 요청이 그 필드를 직접 보냈으면 잘못 보낸 것이라 400이다.
  * 수정은 기존 값과 합친 뒤 검사하므로, 종류를 바꿀 때 예전 종류의 필드를 함께 지우지 않아도 된다.
  */
 export const resolveConfig = (
@@ -152,6 +157,27 @@ const configOf = (r: Recruit): Config => ({
   prizeItem: r.prizeItem,
 });
 
+/**
+ * @desc 수정 전후 설정에서 바뀐 필드만 from/to로 뽑는다(UPDATE 로그용).
+ */
+export const configChanges = (before: Config, after: Config): RecruitFieldChanges => {
+  const plain = (v: unknown) => (v instanceof Date ? v.toISOString() : v);
+  const changes: RecruitFieldChanges = {};
+  (Object.keys(after) as (keyof Config)[]).forEach((key) => {
+    const from = plain(before[key]);
+    const to = plain(after[key]);
+    if (from !== to) changes[key] = { from, to };
+  });
+  return changes;
+};
+
+/**
+ * @desc 참가 로그 기록. 기록과 변경이 함께 남거나 함께 사라지도록 변경과 같은 트랜잭션에서 부른다.
+ */
+export const insertRecruitLogs = async (executor: DbOrTx, logs: InsertRecruitLog[]) => {
+  if (logs.length > 0) await executor.insert(recruitLog).values(logs);
+};
+
 const isClosedAt = (r: Pick<Recruit, 'closeDate'>, now: Date) =>
   r.closeDate.getTime() <= now.getTime();
 
@@ -168,7 +194,13 @@ type RiotInfo = {
   soloDivision: string | null;
 };
 
+/**
+ * @desc 게임모집(내전신청) 서비스
+ */
 export class RecruitService {
+  /**
+   * @desc 그 클랜 별명(없으면 디스코드 이름)과 프로필 사진 조회
+   */
   async loadProfiles(guildId: string, memberIds: string[], executor: DbOrTx = db) {
     const ids = [...new Set(memberIds)];
     const profiles = new Map<string, Profile>();
@@ -236,6 +268,9 @@ export class RecruitService {
       .orderBy(asc(recruitEntry.seq));
   }
 
+  /**
+   * @desc 모집 상세 조회 (팀·대기·취소 인원·내 자리)
+   */
   async getDetail(
     guildId: string,
     id: number,
@@ -349,6 +384,9 @@ export class RecruitService {
     };
   }
 
+  /**
+   * @desc 모집 목록 조회. open은 시작 시각 순(모바시는 만든 시각), closed는 최근 마감 순
+   */
   async list(
     guildId: string,
     status: 'open' | 'closed',
@@ -398,6 +436,9 @@ export class RecruitService {
     });
   }
 
+  /**
+   * @desc 모집 생성
+   */
   async create(
     guildId: string,
     input: RecruitConfigInput,
@@ -408,19 +449,27 @@ export class RecruitService {
     if (config.startDate && !isStartDateAllowed(config.startDate, now)) {
       throw invalid('startDate must be later than now and within the day after tomorrow (KST)');
     }
-    const [row] = await db
-      .insert(recruit)
-      .values({
-        guildId,
-        ...config,
-        closeDate: closeDateOf(config.startMode, config.startDate, now),
-        createdBy: actor.memberId,
-        createDate: now,
-      })
-      .returning();
-    return this.buildDetail(row, [], actor, now, db);
+    return db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(recruit)
+        .values({
+          guildId,
+          ...config,
+          closeDate: closeDateOf(config.startMode, config.startDate, now),
+          createdBy: actor.memberId,
+          createDate: now,
+        })
+        .returning();
+      await insertRecruitLogs(tx, [
+        { recruitId: row.id, eventType: 'CREATE', actorMemberId: actor.memberId, createDate: now },
+      ]);
+      return this.buildDetail(row, [], actor, now, tx);
+    });
   }
 
+  /**
+   * @desc 모집 수정. 신청자가 있으면 잠긴 필드는 바꿀 수 없다
+   */
   async update(
     guildId: string,
     id: number,
@@ -471,10 +520,25 @@ export class RecruitService {
         })
         .where(eq(recruit.id, row.id))
         .returning();
+      const changes = configChanges(current, config);
+      if (Object.keys(changes).length > 0) {
+        await insertRecruitLogs(tx, [
+          {
+            recruitId: row.id,
+            eventType: 'UPDATE',
+            actorMemberId: actor.memberId,
+            detail: { changes },
+            createDate: now,
+          },
+        ]);
+      }
       return this.buildDetail(updated, entries, actor, now, tx);
     });
   }
 
+  /**
+   * @desc 모집 삭제. 만든 사람·운영진만. 신청·취소 기록과 참가 로그도 함께 지워진다
+   */
   async remove(guildId: string, id: number, actor: RecruitActor): Promise<{ id: number }> {
     const row = await this.findRecruit(guildId, id);
     if (!actor.isManager && row.createdBy !== actor.memberId) throw forbidden();
@@ -482,7 +546,7 @@ export class RecruitService {
     return { id: row.id };
   }
 
-  /** 연동 계정의 그 클랜 일반내전 판수. 같은 클랜에 연결된 부캐 기록도 합친다. */
+  /** @desc 연동 계정의 그 클랜 일반내전 판수. 같은 클랜에 연결된 부캐 기록도 합친다. */
   async countCustomGames(guildId: string, playerCode: string | null, executor: DbOrTx = db) {
     if (!playerCode) return 0;
     const main = (await mainAccountMap(guildId, [playerCode], executor)).get(playerCode) as string;
@@ -516,6 +580,9 @@ export class RecruitService {
     return row ?? null;
   }
 
+  /**
+   * @desc 참가 신청. 자리(팀·대기)는 서버가 정한다
+   */
   async apply(
     guildId: string,
     id: number,
@@ -598,6 +665,25 @@ export class RecruitService {
         })
         .where(eq(recruit.id, row.id))
         .returning();
+      const logs: InsertRecruitLog[] = [
+        {
+          recruitId: row.id,
+          eventType: 'APPLY',
+          actorMemberId: actor.memberId,
+          targetMemberId: actor.memberId,
+          detail: { teamNo: placement.teamNo, lane: lane.lane },
+          createDate: now,
+        },
+      ];
+      if (placement.promoteWaitTo !== null) {
+        logs.push({
+          recruitId: row.id,
+          eventType: 'TEAM_CONFIRM',
+          detail: { teamNo: placement.promoteWaitTo },
+          createDate: now,
+        });
+      }
+      await insertRecruitLogs(tx, logs);
       return this.buildDetail(updated, await this.findEntries([row.id], tx), actor, now, tx);
     });
   }
@@ -630,6 +716,9 @@ export class RecruitService {
     }
   }
 
+  /**
+   * @desc 신청 취소. 본인 또는 운영진만. 확정 팀에서 빠지면 대기 칸의 같은 라인 사람이 올라온다
+   */
   async cancel(
     guildId: string,
     id: number,
@@ -658,14 +747,144 @@ export class RecruitService {
 
       const remaining = seated(entries).filter((e) => e.id !== entry.id);
       const promoted = pickPromotion(layoutOf(row), remaining, entry);
+      const logs: InsertRecruitLog[] = [
+        {
+          recruitId: row.id,
+          eventType: 'CANCEL',
+          actorMemberId: actor.memberId,
+          targetMemberId: target,
+          detail: { teamNo: entry.teamNo, lane: entry.lane, reason: input.reason },
+          createDate: now,
+        },
+      ];
       if (promoted) {
         await tx
           .update(recruitEntry)
           .set({ teamNo: entry.teamNo })
           .where(eq(recruitEntry.id, promoted.id));
+        logs.push(this.promoteLog(row.id, entries, promoted, entry.teamNo as number, now));
       }
+      await insertRecruitLogs(tx, logs);
       return this.buildDetail(row, await this.findEntries([row.id], tx), actor, now, tx);
     });
+  }
+
+  private promoteLog(
+    recruitId: number,
+    entries: RecruitEntry[],
+    promoted: SeatedEntry,
+    teamNo: number,
+    now: Date,
+  ): InsertRecruitLog {
+    const memberId = entries.find((e) => e.id === promoted.id)?.memberId as string;
+    return {
+      recruitId,
+      eventType: 'PROMOTE',
+      targetMemberId: memberId,
+      detail: { teamNo, lane: promoted.lane },
+      createDate: now,
+    };
+  }
+
+  /**
+   * @desc 내 라인 변경. 지금 있는 칸(팀 또는 대기) 안에서만 바꾸고 신청 순서는 그대로다
+   */
+  async changeLane(
+    guildId: string,
+    id: number,
+    laneInput: string,
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    return db.transaction(async (tx) => {
+      const row = await this.findRecruit(guildId, id, tx, true);
+      if (isClosedAt(row, now)) throw closed();
+      const lane = normalizeLane(row, laneInput);
+      if (!lane.ok) throw invalid(`lane: ${lane.error}`);
+
+      const entries = await this.findEntries([row.id], tx);
+      const entry = entries.find((e) => isActive(e) && e.memberId === actor.memberId);
+      if (!entry) throw fail('Entry not found', 404, 'entry-not-found');
+      if (entry.lane === lane.lane) return this.buildDetail(row, entries, actor, now, tx);
+
+      const seats = seated(entries);
+      const plan = planLaneChange(
+        layoutOf(row),
+        row.teamCount,
+        seats,
+        seats.find((e) => e.id === entry.id) as SeatedEntry,
+        lane.lane,
+      );
+      if (!plan.ok) throw fail('This lane is full', 409, plan.error);
+
+      await tx
+        .update(recruitEntry)
+        .set({ lane: lane.lane, teamNo: plan.teamNo })
+        .where(eq(recruitEntry.id, entry.id));
+      const logs: InsertRecruitLog[] = [
+        {
+          recruitId: row.id,
+          eventType: 'LANE_CHANGE',
+          actorMemberId: actor.memberId,
+          targetMemberId: actor.memberId,
+          detail: { teamNo: entry.teamNo, from: entry.lane, to: lane.lane },
+          createDate: now,
+        },
+      ];
+      if (plan.teamNo !== entry.teamNo) {
+        logs.push({
+          recruitId: row.id,
+          eventType: 'PROMOTE',
+          targetMemberId: actor.memberId,
+          detail: { teamNo: plan.teamNo, lane: lane.lane },
+          createDate: now,
+        });
+      }
+      if (plan.promote) {
+        await tx
+          .update(recruitEntry)
+          .set({ teamNo: entry.teamNo })
+          .where(eq(recruitEntry.id, plan.promote.id));
+        logs.push(this.promoteLog(row.id, entries, plan.promote, entry.teamNo as number, now));
+      }
+      await insertRecruitLogs(tx, logs);
+      return this.buildDetail(row, await this.findEntries([row.id], tx), actor, now, tx);
+    });
+  }
+
+  /**
+   * @desc 참가 로그 조회 (오래된 순). 마감됐으면 끝에 CLOSE를 붙인다
+   */
+  async listLogs(guildId: string, id: number, now = new Date()): Promise<RecruitLogView[]> {
+    const row = await this.findRecruit(guildId, id);
+    const rows = await db
+      .select()
+      .from(recruitLog)
+      .where(eq(recruitLog.recruitId, row.id))
+      .orderBy(asc(recruitLog.id));
+    const profiles = await this.loadProfiles(
+      guildId,
+      rows.flatMap((r) => [r.actorMemberId, r.targetMemberId].filter((m): m is string => !!m)),
+    );
+    const view = (memberId: string | null): MemberView | null =>
+      memberId ? { memberId, displayName: profiles.get(memberId)?.displayName ?? memberId } : null;
+    const logs: RecruitLogView[] = rows.map((r) => ({
+      type: r.eventType,
+      actor: view(r.actorMemberId),
+      target: view(r.targetMemberId),
+      detail: r.detail ?? null,
+      createDate: r.createDate,
+    }));
+    if (isClosedAt(row, now)) {
+      logs.push({
+        type: 'CLOSE',
+        actor: null,
+        target: null,
+        detail: null,
+        createDate: row.closeDate,
+      });
+    }
+    return logs;
   }
 }
 

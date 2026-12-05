@@ -7,11 +7,13 @@ import { requireGuildMember, requireGuildRole } from '../middlewares/requireRole
 import {
   applyRecruit,
   cancelRecruitEntry,
+  changeRecruitLane,
   createRecruit,
   createRecruitSchedule,
   deleteRecruit,
   deleteRecruitSchedule,
   getRecruit,
+  listRecruitLogs,
   listRecruits,
   listRecruitSchedules,
   updateRecruit,
@@ -89,6 +91,10 @@ export const recruitUpdateSchema = z.object({
 export const recruitApplySchema = z.object({
   params: recruitParams,
   body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]).optional() }),
+});
+export const recruitLaneSchema = z.object({
+  params: recruitParams,
+  body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]) }),
 });
 export const recruitCancelSchema = z.object({
   params: recruitParams,
@@ -222,6 +228,30 @@ router.post(
   ...member,
   validateRequest(recruitCancelSchema),
   cancelRecruitEntry,
+);
+
+router.patch(
+  '/:guildId/:recruitId/entries/me',
+  /* #swagger.tags = ['Recruit']
+    #swagger.summary = '게임모집 내 라인 변경'
+    #swagger.description = '포지션 선택 내전·자랭만. 지금 있는 칸(팀 또는 대기) 안에서 바꿀 라인에 빈자리가 있을 때만 바꾸고 신청 순서는 그대로다(없으면 409 recruit-lane-full). 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라가고, 팀에서 비운 라인에는 대기 칸의 같은 라인 사람이 올라온다. 같은 라인이면 아무것도 바꾸지 않는다. 응답은 상세와 같다.'
+    #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
+  */
+  ...member,
+  validateRequest(recruitLaneSchema),
+  changeRecruitLane,
+);
+
+router.get(
+  '/:guildId/:recruitId/logs',
+  /* #swagger.tags = ['Recruit']
+    #swagger.summary = '게임모집 참가 로그'
+    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CLOSE. actor가 null이면 서버가 한 일. 마감됐으면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
+    #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
+  */
+  ...member,
+  validateRequest(recruitDetailSchema),
+  listRecruitLogs,
 );
 
 const manager = [

@@ -35,7 +35,11 @@ const wrap = (handler: Handler) => async (req: AuthRequest, res: Response, next:
 const ok = (res: Response, status: number, message: string, data: unknown) =>
   res.status(status).json({ status: 'success', message, data });
 
-/** @route GET /api/recruits/:guildId */
+/**
+ * @desc 게임모집 목록 조회
+ * @route GET /api/recruits/:guildId
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
 export const listRecruits = wrap(async (req, res) => {
   const { guildId } = paramsOf(req);
   const { status = 'open', limit = RECRUIT_LIST_DEFAULT_LIMIT } = req.query as unknown as {
@@ -46,7 +50,11 @@ export const listRecruits = wrap(async (req, res) => {
   return ok(res, 200, 'Recruits retrieved successfully', data);
 });
 
-/** @route GET /api/recruits/:guildId/:recruitId */
+/**
+ * @desc 게임모집 상세 조회
+ * @route GET /api/recruits/:guildId/:recruitId
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
 export const getRecruit = wrap(async (req, res) => {
   const { guildId, recruitId } = paramsOf(req);
   const data = await recruitService.getDetail(
@@ -57,7 +65,11 @@ export const getRecruit = wrap(async (req, res) => {
   return ok(res, 200, 'Recruit retrieved successfully', data);
 });
 
-/** @route POST /api/recruits/:guildId */
+/**
+ * @desc 게임모집 만들기
+ * @route POST /api/recruits/:guildId
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
 export const createRecruit = wrap(async (req, res) => {
   const { guildId } = paramsOf(req);
   const data = await recruitService.create(
@@ -68,7 +80,11 @@ export const createRecruit = wrap(async (req, res) => {
   return ok(res, 201, 'Recruit created successfully', data);
 });
 
-/** @route PATCH /api/recruits/:guildId/:recruitId */
+/**
+ * @desc 게임모집 수정
+ * @route PATCH /api/recruits/:guildId/:recruitId
+ * @access 그 클랜 멤버 (adminNormal 이상 통과), 만든 사람·운영진만
+ */
 export const updateRecruit = wrap(async (req, res) => {
   const { guildId, recruitId } = paramsOf(req);
   const data = await recruitService.update(
@@ -80,14 +96,22 @@ export const updateRecruit = wrap(async (req, res) => {
   return ok(res, 200, 'Recruit updated successfully', data);
 });
 
-/** @route DELETE /api/recruits/:guildId/:recruitId */
+/**
+ * @desc 게임모집 삭제
+ * @route DELETE /api/recruits/:guildId/:recruitId
+ * @access 그 클랜 멤버 (adminNormal 이상 통과), 만든 사람·운영진만
+ */
 export const deleteRecruit = wrap(async (req, res) => {
   const { guildId, recruitId } = paramsOf(req);
   const data = await recruitService.remove(guildId, Number(recruitId), await actorOf(req, guildId));
   return ok(res, 200, 'Recruit deleted successfully', data);
 });
 
-/** @route POST /api/recruits/:guildId/:recruitId/entries */
+/**
+ * @desc 게임모집 참가 신청
+ * @route POST /api/recruits/:guildId/:recruitId/entries
+ * @access 그 클랜 멤버 (adminNormal 이상 통과), 롤 계정 연동 필수
+ */
 export const applyRecruit = wrap(async (req, res) => {
   const { guildId, recruitId } = paramsOf(req);
   const { lane } = req.body as { lane?: string };
@@ -100,7 +124,11 @@ export const applyRecruit = wrap(async (req, res) => {
   return ok(res, 201, 'Applied successfully', data);
 });
 
-/** @route POST /api/recruits/:guildId/:recruitId/entries/cancel */
+/**
+ * @desc 게임모집 신청 취소
+ * @route POST /api/recruits/:guildId/:recruitId/entries/cancel
+ * @access 그 클랜 멤버 (adminNormal 이상 통과), 다른 사람 신청은 운영진만
+ */
 export const cancelRecruitEntry = wrap(async (req, res) => {
   const { guildId, recruitId } = paramsOf(req);
   const data = await recruitService.cancel(
@@ -112,13 +140,49 @@ export const cancelRecruitEntry = wrap(async (req, res) => {
   return ok(res, 200, 'Entry cancelled successfully', data);
 });
 
-/** @route GET /api/recruit-schedules/:guildId */
+/**
+ * @desc 게임모집 내 라인 변경
+ * @route PATCH /api/recruits/:guildId/:recruitId/entries/me
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
+export const changeRecruitLane = wrap(async (req, res) => {
+  const { guildId, recruitId } = paramsOf(req);
+  const { lane } = req.body as { lane: string };
+  const data = await recruitService.changeLane(
+    guildId,
+    Number(recruitId),
+    lane,
+    await actorOf(req, guildId),
+  );
+  return ok(res, 200, 'Lane changed successfully', data);
+});
+
+/**
+ * @desc 게임모집 참가 로그 조회
+ * @route GET /api/recruits/:guildId/:recruitId/logs
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
+export const listRecruitLogs = wrap(async (req, res) => {
+  const { guildId, recruitId } = paramsOf(req);
+  const data = await recruitService.listLogs(guildId, Number(recruitId));
+  return ok(res, 200, 'Recruit logs retrieved successfully', data);
+});
+
+/**
+ * @desc 정기 내전 목록 조회
+ * @route GET /api/recruit-schedules/:guildId
+ * @access guildManager 이상
+ */
 export const listRecruitSchedules = wrap(async (req, res) => {
   const data = await recruitScheduleService.list(paramsOf(req).guildId);
   return ok(res, 200, 'Recruit schedules retrieved successfully', data);
 });
 
-/** @route POST /api/recruit-schedules/:guildId */
+/**
+ * @desc 정기 내전 만들기
+ * @route POST /api/recruit-schedules/:guildId
+ * @access guildManager 이상
+ */
 export const createRecruitSchedule = wrap(async (req, res) => {
   const data = await recruitScheduleService.create(
     paramsOf(req).guildId,
@@ -128,7 +192,11 @@ export const createRecruitSchedule = wrap(async (req, res) => {
   return ok(res, 201, 'Recruit schedule created successfully', data);
 });
 
-/** @route PATCH /api/recruit-schedules/:guildId/:scheduleId */
+/**
+ * @desc 정기 내전 수정·끄기
+ * @route PATCH /api/recruit-schedules/:guildId/:scheduleId
+ * @access guildManager 이상
+ */
 export const updateRecruitSchedule = wrap(async (req, res) => {
   const { guildId, scheduleId } = paramsOf(req);
   const data = await recruitScheduleService.update(
@@ -139,7 +207,11 @@ export const updateRecruitSchedule = wrap(async (req, res) => {
   return ok(res, 200, 'Recruit schedule updated successfully', data);
 });
 
-/** @route DELETE /api/recruit-schedules/:guildId/:scheduleId */
+/**
+ * @desc 정기 내전 삭제
+ * @route DELETE /api/recruit-schedules/:guildId/:scheduleId
+ * @access guildManager 이상
+ */
 export const deleteRecruitSchedule = wrap(async (req, res) => {
   const { guildId, scheduleId } = paramsOf(req);
   const data = await recruitScheduleService.remove(guildId, Number(scheduleId));

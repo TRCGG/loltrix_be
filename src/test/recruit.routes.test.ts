@@ -14,6 +14,8 @@ const getDetail = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const create = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const apply = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const cancel = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const changeLane = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const listLogs = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleCreate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleList = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const getActiveRolesByGuild =
@@ -24,7 +26,7 @@ const isDiscordGuildMemberNow = jest.fn<(...args: unknown[]) => Promise<boolean>
 const isDiscordGuildManagerNow = jest.fn<(...args: unknown[]) => Promise<boolean>>();
 
 jest.unstable_mockModule('../services/recruit.service.js', () => ({
-  recruitService: { list, getDetail, create, apply, cancel },
+  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs },
 }));
 jest.unstable_mockModule('../services/recruitSchedule.service.js', () => ({
   recruitScheduleService: { list: scheduleList, create: scheduleCreate },
@@ -78,9 +80,17 @@ const member = { role: 'userNormal', guildId: GUILD };
 const manager = { role: 'guildManager', guildId: GUILD };
 
 beforeEach(() => {
-  [list, getDetail, create, apply, cancel, scheduleCreate, scheduleList].forEach((fn) =>
-    fn.mockReset().mockResolvedValue({}),
-  );
+  [
+    list,
+    getDetail,
+    create,
+    apply,
+    cancel,
+    changeLane,
+    listLogs,
+    scheduleCreate,
+    scheduleList,
+  ].forEach((fn) => fn.mockReset().mockResolvedValue({}));
   getActiveRolesByGuild.mockReset().mockResolvedValue([member]);
   isDiscordGuildMemberNow.mockReset().mockResolvedValue(true);
   isDiscordGuildManagerNow.mockReset().mockResolvedValue(false);
@@ -189,6 +199,28 @@ describe('입력 검증', () => {
     expect((await send('POST', `/recruits/${encoded}/7/entries`, { lane: 'BOT' })).status).toBe(
       400,
     );
+  });
+
+  test('라인 변경은 라인이 필수이고, 받은 라인과 recruitId를 넘긴다', async () => {
+    expect((await send('PATCH', `/recruits/${encoded}/7/entries/me`, {})).status).toBe(400);
+    expect((await send('PATCH', `/recruits/${encoded}/7/entries/me`, { lane: 'BOT' })).status).toBe(
+      400,
+    );
+    expect(changeLane).not.toHaveBeenCalled();
+    const res = await send('PATCH', `/recruits/${encoded}/7/entries/me`, { lane: 'ANY' });
+    expect(res.status).toBe(200);
+    expect(changeLane).toHaveBeenCalledWith(GUILD, 7, 'ANY', { memberId: '222', isManager: false });
+  });
+
+  test('참가 로그는 클랜 멤버면 볼 수 있고, 아니면 403', async () => {
+    expect((await send('GET', `/recruits/${encoded}/7/logs`)).status).toBe(200);
+    expect(listLogs).toHaveBeenCalledWith(GUILD, 7);
+    isDiscordGuildMemberNow.mockResolvedValue(false);
+    const res = await send('GET', `/recruits/${encoded}/7/logs`);
+    expect([res.status, ((await res.json()) as { type: string }).type]).toEqual([
+      403,
+      'guild-member-required',
+    ]);
   });
 
   test('제목은 30자까지', async () => {
