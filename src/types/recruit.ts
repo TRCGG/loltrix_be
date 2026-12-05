@@ -1,5 +1,5 @@
 export const RECRUIT_TYPES = ['CUSTOM', 'FLEX', 'ARAM'] as const;
-export const RECRUIT_POSITION_MODES = ['LANE', 'FREE'] as const;
+export const RECRUIT_POSITION_MODES = ['LANE', 'FREE', 'AUTO'] as const;
 export const RECRUIT_SERIES = ['TWO', 'BO3', 'BO5'] as const;
 export const RECRUIT_BAN_PICKS = ['NORMAL', 'FEARLESS'] as const;
 export const RECRUIT_ARAM_SIZES = [5, 10] as const;
