@@ -1,0 +1,254 @@
+import { describe, expect, test } from '@jest/globals';
+import {
+  closeDateOf,
+  dueOccurrence,
+  isStartDateAllowed,
+  isTierEligible,
+  layoutOf,
+  nextOccurrence,
+  normalizeLane,
+  pickPromotion,
+  placeEntry,
+  SeatedEntry,
+} from '../services/recruitRules.js';
+
+const LANES = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'];
+const laneCustom = layoutOf({ gameType: 'CUSTOM', positionMode: 'LANE', aramSize: null });
+const freeCustom = layoutOf({ gameType: 'CUSTOM', positionMode: 'FREE', aramSize: null });
+const flex = layoutOf({ gameType: 'FLEX', positionMode: null, aramSize: null });
+const aram10 = layoutOf({ gameType: 'ARAM', positionMode: null, aramSize: 10 });
+
+let nextId = 1;
+const seat = (teamNo: number | null, lane: string | null): SeatedEntry => {
+  const id = nextId;
+  nextId += 1;
+  return { id, teamNo, lane, seq: id };
+};
+const fullTeam = (teamNo: number | null) =>
+  LANES.flatMap((lane) => [seat(teamNo, lane), seat(teamNo, lane)]);
+
+describe('placeEntry — 포지션 선택 내전', () => {
+  test('1팀 빈 라인에 들어간다', () => {
+    expect(placeEntry(laneCustom, { teamCount: 1, waitOpen: false }, [], 'MID')).toEqual({
+      ok: true,
+      teamNo: 1,
+      waitOpen: false,
+      promoteWaitTo: null,
+    });
+  });
+
+  test('1팀 그 라인이 찼고 대기 칸이 안 열렸으면 막는다', () => {
+    const entries = [seat(1, 'MID'), seat(1, 'MID')];
+    expect(placeEntry(laneCustom, { teamCount: 1, waitOpen: false }, entries, 'MID')).toEqual({
+      ok: false,
+      error: 'recruit-wait-not-open',
+    });
+  });
+
+  test('1팀의 마지막 자리를 채우면 대기 칸이 열린다', () => {
+    const entries = fullTeam(1).slice(0, 9);
+    const missing = LANES.find((l) => entries.filter((e) => e.lane === l).length < 2) as string;
+    const result = placeEntry(laneCustom, { teamCount: 1, waitOpen: false }, entries, missing);
+    expect(result).toMatchObject({ ok: true, teamNo: 1, waitOpen: true });
+  });
+
+  test('1팀이 차면 대기 칸으로 가고, 대기 칸의 라인이 차면 막는다', () => {
+    const entries = [...fullTeam(1), seat(null, 'TOP')];
+    const state = { teamCount: 1, waitOpen: true };
+    expect(placeEntry(laneCustom, state, entries, 'TOP')).toMatchObject({ ok: true, teamNo: null });
+    expect(placeEntry(laneCustom, state, [...entries, seat(null, 'TOP')], 'TOP')).toEqual({
+      ok: false,
+      error: 'recruit-lane-full',
+    });
+  });
+
+  test('대기 칸이 다 차면 다음 번호 팀으로 확정된다', () => {
+    const wait = fullTeam(null).slice(1);
+    const result = placeEntry(
+      laneCustom,
+      { teamCount: 1, waitOpen: true },
+      [...fullTeam(1), ...wait],
+      'TOP',
+    );
+    expect(result).toEqual({ ok: true, teamNo: null, waitOpen: true, promoteWaitTo: 2 });
+  });
+
+  test('빈자리가 있는 낮은 번호 팀부터 채운다', () => {
+    const team1 = fullTeam(1);
+    const team2 = fullTeam(2).filter((e, i) => !(e.lane === 'SUP' && i === 9));
+    const result = placeEntry(
+      laneCustom,
+      { teamCount: 2, waitOpen: true },
+      [...team1, ...team2],
+      'SUP',
+    );
+    expect(result).toMatchObject({ ok: true, teamNo: 2 });
+  });
+});
+
+describe('placeEntry — 그 밖의 종류', () => {
+  test('수동 내전은 라인 없이 10명, 다 차면 대기 칸이 열린다', () => {
+    const nine = Array.from({ length: 9 }, () => seat(1, null));
+    expect(placeEntry(freeCustom, { teamCount: 1, waitOpen: false }, nine, null)).toMatchObject({
+      ok: true,
+      teamNo: 1,
+      waitOpen: true,
+    });
+  });
+
+  test('자랭은 같은 라인이 여러 명이어도 되고 5명이 차면 끝이다', () => {
+    const four = Array.from({ length: 4 }, () => seat(1, 'TOP'));
+    expect(placeEntry(flex, { teamCount: 1, waitOpen: false }, four, 'TOP')).toMatchObject({
+      ok: true,
+      teamNo: 1,
+      waitOpen: false,
+    });
+    expect(
+      placeEntry(flex, { teamCount: 1, waitOpen: false }, [...four, seat(1, 'ANY')], 'ANY'),
+    ).toEqual({ ok: false, error: 'recruit-full' });
+  });
+
+  test('칼바람 10인은 10명까지', () => {
+    const ten = Array.from({ length: 10 }, () => seat(1, null));
+    expect(placeEntry(aram10, { teamCount: 1, waitOpen: false }, ten, null)).toEqual({
+      ok: false,
+      error: 'recruit-full',
+    });
+  });
+});
+
+describe('pickPromotion', () => {
+  test('대기 칸의 같은 라인 사람이 신청 순서대로 올라온다', () => {
+    const early = seat(null, 'MID');
+    const late = seat(null, 'MID');
+    const other = seat(null, 'TOP');
+    expect(pickPromotion(laneCustom, [late, other, early], { teamNo: 1, lane: 'MID' })).toBe(early);
+  });
+
+  test('같은 라인 대기자가 없으면 빈자리로 둔다', () => {
+    expect(pickPromotion(laneCustom, [seat(null, 'TOP')], { teamNo: 1, lane: 'MID' })).toBeNull();
+  });
+
+  test('수동 내전은 라인과 관계없이 올라온다', () => {
+    const first = seat(null, null);
+    expect(pickPromotion(freeCustom, [first, seat(null, null)], { teamNo: 2, lane: null })).toBe(
+      first,
+    );
+  });
+
+  test('대기 칸에서 빠지거나 대기가 없는 종류는 아무도 올라오지 않는다', () => {
+    expect(
+      pickPromotion(laneCustom, [seat(null, 'MID')], { teamNo: null, lane: 'MID' }),
+    ).toBeNull();
+    expect(pickPromotion(flex, [seat(null, 'MID')], { teamNo: 1, lane: 'MID' })).toBeNull();
+  });
+});
+
+describe('normalizeLane', () => {
+  const lane = { gameType: 'CUSTOM', positionMode: 'LANE' };
+  test('포지션 선택 내전은 라인 필수, ANY 불가', () => {
+    expect(normalizeLane(lane, undefined)).toEqual({ ok: false, error: 'lane-required' });
+    expect(normalizeLane(lane, 'ANY')).toEqual({ ok: false, error: 'lane-invalid' });
+    expect(normalizeLane(lane, 'ADC')).toEqual({ ok: true, lane: 'ADC' });
+  });
+  test('자랭은 생략하면 ANY', () => {
+    expect(normalizeLane({ gameType: 'FLEX', positionMode: null }, undefined)).toEqual({
+      ok: true,
+      lane: 'ANY',
+    });
+  });
+  test('수동 내전·칼바람은 라인을 받지 않는다', () => {
+    expect(normalizeLane({ gameType: 'CUSTOM', positionMode: 'FREE' }, 'TOP')).toEqual({
+      ok: false,
+      error: 'lane-not-allowed',
+    });
+    expect(normalizeLane({ gameType: 'ARAM', positionMode: null }, undefined)).toEqual({
+      ok: true,
+      lane: null,
+    });
+  });
+});
+
+describe('isTierEligible', () => {
+  const range = { minTier: 'GOLD', maxTier: 'DIAMOND' };
+  test('범위 안만 통과한다', () => {
+    expect(isTierEligible(range, 'GOLD')).toBe(true);
+    expect(isTierEligible(range, 'DIAMOND')).toBe(true);
+    expect(isTierEligible(range, 'SILVER')).toBe(false);
+    expect(isTierEligible(range, 'MASTER')).toBe(false);
+  });
+  test('조건이 있으면 티어 없음(언랭·미조회)은 막고, 조건이 없으면 통과한다', () => {
+    expect(isTierEligible(range, null)).toBe(false);
+    expect(isTierEligible({ minTier: null, maxTier: null }, null)).toBe(true);
+  });
+});
+
+// 2026-12-05(토) 15:00 KST
+const now = new Date('2026-12-05T06:00:00.000Z');
+
+describe('시작 시각·마감', () => {
+  test('KST 오늘~모레, 지금 이후만 된다', () => {
+    expect(isStartDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now)).toBe(false);
+    expect(isStartDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now)).toBe(true);
+    expect(isStartDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now)).toBe(false);
+  });
+  test('시각 모집은 시작 + 6시간, 모바시는 만든 시각 + 6시간', () => {
+    const start = new Date('2026-12-05T12:00:00.000Z');
+    expect(closeDateOf('TIME', start, now).toISOString()).toBe('2026-12-05T18:00:00.000Z');
+    expect(closeDateOf('MOBASI', null, now).toISOString()).toBe('2026-12-05T12:00:00.000Z');
+  });
+});
+
+describe('정기 내전 회차', () => {
+  const daily = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+  test('12시가 지났으면 오늘 21시 회차를 바로 올린다', () => {
+    const o = dueOccurrence({ days: daily, startTime: '21:00', lastPostDate: null }, now);
+    expect(o?.startDate.toISOString()).toBe('2026-12-05T12:00:00.000Z');
+    expect(o?.postDate.toISOString()).toBe('2026-12-05T03:00:00.000Z');
+    expect(o?.dateKey).toBe('2026-12-05');
+  });
+
+  test('12시 전에는 오늘 21시 회차를 아직 올리지 않는다', () => {
+    const morning = new Date('2026-12-05T02:00:00.000Z');
+    expect(dueOccurrence({ days: daily, startTime: '21:00', lastPostDate: null }, morning)).toBe(
+      null,
+    );
+  });
+
+  test('12시보다 이른 시작은 전날 12시에 올린다(요일은 시작일 기준)', () => {
+    const o = dueOccurrence({ days: ['SUN'], startTime: '01:00', lastPostDate: null }, now);
+    expect(o?.startDate.toISOString()).toBe('2026-12-05T16:00:00.000Z');
+    expect(o?.dateKey).toBe('2026-12-06');
+    expect(dueOccurrence({ days: ['SAT'], startTime: '01:00', lastPostDate: null }, now)).toBe(
+      null,
+    );
+  });
+
+  test('정확히 12:00 시작은 전날 12시에 올리고, 12:30 시작은 그날 12시에 올린다', () => {
+    const noon = nextOccurrence({ days: ['SUN'], startTime: '12:00', lastPostDate: null }, now);
+    expect(noon?.postDate.toISOString()).toBe('2026-12-05T03:00:00.000Z');
+    expect(noon?.startDate.toISOString()).toBe('2026-12-06T03:00:00.000Z');
+    expect(dueOccurrence({ days: ['SUN'], startTime: '12:00', lastPostDate: null }, now)).not.toBe(
+      null,
+    );
+    const half = nextOccurrence({ days: ['SUN'], startTime: '12:30', lastPostDate: null }, now);
+    expect(half?.postDate.toISOString()).toBe('2026-12-06T03:00:00.000Z');
+  });
+
+  test('이미 올린 날의 회차는 다시 올리지 않는다', () => {
+    expect(
+      dueOccurrence({ days: daily, startTime: '23:00', lastPostDate: '2026-12-05' }, now),
+    ).toBe(null);
+  });
+
+  test('시작 시각이 지난 회차는 올리지 않는다', () => {
+    expect(dueOccurrence({ days: daily, startTime: '14:00', lastPostDate: null }, now)).toBe(null);
+  });
+
+  test('요일에 없는 날은 건너뛰고 다음 회차를 찾는다', () => {
+    const o = nextOccurrence({ days: ['WED'], startTime: '21:00', lastPostDate: null }, now);
+    expect(o?.startDate.toISOString()).toBe('2026-12-09T12:00:00.000Z');
+    expect(o?.postDate.toISOString()).toBe('2026-12-09T03:00:00.000Z');
+  });
+});

@@ -256,17 +256,29 @@ export class DiscordGuildAccessService {
     accessToken: string,
     guildId: string,
   ): Promise<boolean> {
+    const guild = await this.findUserGuildNow(memberId, accessToken, guildId);
+    return !!guild && isDiscordGuildManager(guild.permissions);
+  }
+
+  public async isDiscordGuildMemberNow(
+    memberId: string,
+    accessToken: string,
+    guildId: string,
+  ): Promise<boolean> {
+    return !!(await this.findUserGuildNow(memberId, accessToken, guildId));
+  }
+
+  private async findUserGuildNow(memberId: string, accessToken: string, guildId: string) {
     // 길드 목록 캐시엔 gmok 등록 길드만 있어, 없다고 바로 탈퇴로 보면 방금 등록된 길드의 관리자를 강등한다.
     const listed = await guildListCache.peek(memberId)?.catch(() => undefined);
-    const guild =
+    return (
       listed?.find((g) => g.id === guildId) ??
       (
         await userGuildsCache.get(memberId, () =>
           this.fetchUserGuilds(accessToken, RECHECK_TIMEOUT_MS),
         )
-      ).find((g) => g.id === guildId);
-
-    return !!guild && isDiscordGuildManager(guild.permissions);
+      ).find((g) => g.id === guildId)
+    );
   }
 }
 

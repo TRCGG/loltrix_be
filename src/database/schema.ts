@@ -15,6 +15,7 @@ import {
   index,
   uniqueIndex,
   serial,
+  date,
 } from 'drizzle-orm/pg-core';
 import { sql, relations } from 'drizzle-orm';
 
@@ -1177,3 +1178,97 @@ export const riotPuuidMap = pgTable('riot_puuid_map', {
     .defaultNow()
     .$onUpdate(() => new Date()),
 });
+
+export const recruitSchedule = pgTable(
+  'recruit_schedule',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    title: varchar('title', { length: 30 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }).notNull(),
+    series: varchar('series', { length: 8 }).notNull(),
+    banPick: varchar('ban_pick', { length: 10 }).notNull(),
+    days: varchar('days', { length: 3 }).array().notNull(),
+    startTime: varchar('start_time', { length: 5 }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    minGames: smallint('min_games').notNull().default(0),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    isActive: boolean('is_active').notNull().default(true),
+    lastPostDate: date('last_post_date', { mode: 'string' }),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    isDeleted: boolean('is_deleted').notNull().default(false),
+  },
+  (t) => [index('idx_recruit_schedule_guild').on(t.guildId).where(sql`${t.isDeleted} = false`)],
+);
+
+export type RecruitSchedule = typeof recruitSchedule.$inferSelect;
+
+export const recruit = pgTable(
+  'recruit',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    scheduleId: integer('schedule_id').references(() => recruitSchedule.id),
+    title: varchar('title', { length: 30 }).notNull(),
+    gameType: varchar('game_type', { length: 8 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }),
+    series: varchar('series', { length: 8 }),
+    banPick: varchar('ban_pick', { length: 10 }),
+    aramSize: smallint('aram_size'),
+    startMode: varchar('start_mode', { length: 8 }).notNull(),
+    startDate: timestamp('start_date', { withTimezone: true }),
+    closeDate: timestamp('close_date', { withTimezone: true }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    minGames: smallint('min_games').notNull().default(0),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    teamCount: smallint('team_count').notNull().default(1),
+    waitOpen: boolean('wait_open').notNull().default(false),
+    entrySeq: integer('entry_seq').notNull().default(0),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [index('idx_recruit_guild_close').on(t.guildId, t.closeDate)],
+);
+
+export type Recruit = typeof recruit.$inferSelect;
+
+export const recruitEntry = pgTable(
+  'recruit_entry',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    memberId: varchar('member_id', { length: 64 }).notNull(),
+    lane: varchar('lane', { length: 4 }),
+    teamNo: smallint('team_no'),
+    seq: integer('seq').notNull(),
+    applyDate: timestamp('apply_date', { withTimezone: true }).notNull().defaultNow(),
+    cancelDate: timestamp('cancel_date', { withTimezone: true }),
+    cancelReason: varchar('cancel_reason', { length: 50 }),
+    cancelledBy: varchar('cancelled_by', { length: 64 }),
+  },
+  (t) => [
+    uniqueIndex('uq_recruit_entry_active_member')
+      .on(t.recruitId, t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+    index('idx_recruit_entry_active_member')
+      .on(t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+  ],
+);
+
+export type RecruitEntry = typeof recruitEntry.$inferSelect;
