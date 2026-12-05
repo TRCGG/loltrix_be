@@ -4,7 +4,7 @@ jest.unstable_mockModule('../database/connectionPool.js', () => ({ db: {} }));
 
 const { resolveConfig } = await import('../services/recruit.service.js');
 
-const base = { title: '내전', gameType: 'CUSTOM' as const, startMode: 'MOBASI' as const };
+const base = { title: '내전', recruitType: 'CUSTOM' as const, startMode: 'MOBASI' as const };
 const custom = {
   ...base,
   positionMode: 'LANE' as const,
@@ -19,14 +19,14 @@ describe('resolveConfig', () => {
   });
 
   test('종류에 안 맞는 필드를 직접 보내면 400', () => {
-    const flex = { ...base, gameType: 'FLEX' as const, positionMode: 'LANE' as const };
+    const flex = { ...base, recruitType: 'FLEX' as const, positionMode: 'LANE' as const };
     expect(() => resolveConfig(flex, flex)).toThrow('positionMode is not allowed');
   });
 
   test('수정으로 종류를 바꾸면 예전 종류의 필드는 보내지 않아도 비운다', () => {
-    const merged = { ...custom, gameType: 'ARAM' as const, aramSize: 10 };
-    expect(resolveConfig(merged, { gameType: 'ARAM', aramSize: 10 })).toMatchObject({
-      gameType: 'ARAM',
+    const merged = { ...custom, recruitType: 'ARAM' as const, aramSize: 10 };
+    expect(resolveConfig(merged, { recruitType: 'ARAM', aramSize: 10 })).toMatchObject({
+      recruitType: 'ARAM',
       positionMode: null,
       series: null,
       banPick: null,

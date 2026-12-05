@@ -78,7 +78,7 @@ export class RecruitScheduleService {
       guildId: row.guildId,
       scheduleId: row.id,
       title: row.title,
-      gameType: 'CUSTOM',
+      recruitType: 'CUSTOM',
       positionMode: row.positionMode,
       series: row.series,
       banPick: row.banPick,

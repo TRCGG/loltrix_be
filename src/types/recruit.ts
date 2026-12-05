@@ -1,4 +1,4 @@
-export const RECRUIT_GAME_TYPES = ['CUSTOM', 'FLEX', 'ARAM'] as const;
+export const RECRUIT_TYPES = ['CUSTOM', 'FLEX', 'ARAM'] as const;
 export const RECRUIT_POSITION_MODES = ['LANE', 'FREE'] as const;
 export const RECRUIT_SERIES = ['TWO', 'BO3', 'BO5'] as const;
 export const RECRUIT_BAN_PICKS = ['NORMAL', 'FEARLESS'] as const;
@@ -20,7 +20,7 @@ export const RECRUIT_TIERS = [
 ] as const;
 export const RECRUIT_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 
-export type RecruitGameType = (typeof RECRUIT_GAME_TYPES)[number];
+export type RecruitType = (typeof RECRUIT_TYPES)[number];
 export type RecruitPositionMode = (typeof RECRUIT_POSITION_MODES)[number];
 export type RecruitSeries = (typeof RECRUIT_SERIES)[number];
 export type RecruitBanPick = (typeof RECRUIT_BAN_PICKS)[number];
@@ -44,7 +44,7 @@ export const RECRUIT_POST_HOUR_KST = 12;
 
 /** 신청자가 있으면 바꿀 수 없는 필드. 이미 신청한 사람의 자격이나 자리가 달라진다. */
 export const RECRUIT_LOCKED_FIELDS = [
-  'gameType',
+  'recruitType',
   'positionMode',
   'aramSize',
   'minTier',
@@ -55,7 +55,7 @@ export type RecruitLockedField = (typeof RECRUIT_LOCKED_FIELDS)[number];
 
 export interface RecruitConfigInput {
   title: string;
-  gameType: RecruitGameType;
+  recruitType: RecruitType;
   positionMode?: RecruitPositionMode | null;
   series?: RecruitSeries | null;
   banPick?: RecruitBanPick | null;
@@ -128,7 +128,7 @@ export interface RecruitDetail {
   id: number;
   title: string;
   scheduleId: number | null;
-  gameType: RecruitGameType;
+  recruitType: RecruitType;
   positionMode: RecruitPositionMode | null;
   series: RecruitSeries | null;
   banPick: RecruitBanPick | null;
@@ -151,7 +151,7 @@ export interface RecruitListItem {
   id: number;
   title: string;
   scheduleId: number | null;
-  gameType: RecruitGameType;
+  recruitType: RecruitType;
   positionMode: RecruitPositionMode | null;
   startMode: RecruitStartMode;
   startDate: Date | null;

@@ -16,7 +16,7 @@ const KST_OFFSET_MS = 9 * HOUR_MS;
 const LANE_CAPACITY = 2;
 
 export interface RecruitLayoutSource {
-  gameType: string;
+  recruitType: string;
   positionMode: string | null;
   aramSize: number | null;
 }
@@ -28,10 +28,10 @@ export interface RecruitLayout {
 }
 
 export const layoutOf = (r: RecruitLayoutSource): RecruitLayout => {
-  if (r.gameType === 'CUSTOM') {
+  if (r.recruitType === 'CUSTOM') {
     return { byLane: r.positionMode === 'LANE', capacity: 10, hasWait: true };
   }
-  if (r.gameType === 'FLEX') return { byLane: false, capacity: 5, hasWait: false };
+  if (r.recruitType === 'FLEX') return { byLane: false, capacity: 5, hasWait: false };
   return { byLane: false, capacity: r.aramSize ?? 5, hasWait: false };
 };
 
@@ -104,17 +104,17 @@ export type LaneError = 'lane-required' | 'lane-not-allowed' | 'lane-invalid';
 
 /** 종류·포지션 방식에 맞는 저장값. 자랭은 생략하면 상관없음이다. */
 export const normalizeLane = (
-  r: { gameType: string; positionMode: string | null },
+  r: { recruitType: string; positionMode: string | null },
   lane: string | undefined | null,
 ): { ok: true; lane: RecruitLane | null } | { ok: false; error: LaneError } => {
   const isLaneName = (v: string) => (RECRUIT_LANES as readonly string[]).includes(v);
-  if (r.gameType === 'CUSTOM' && r.positionMode === 'LANE') {
+  if (r.recruitType === 'CUSTOM' && r.positionMode === 'LANE') {
     if (!lane) return { ok: false, error: 'lane-required' };
     return isLaneName(lane)
       ? { ok: true, lane: lane as RecruitLane }
       : { ok: false, error: 'lane-invalid' };
   }
-  if (r.gameType === 'FLEX') {
+  if (r.recruitType === 'FLEX') {
     if (!lane) return { ok: true, lane: RECRUIT_ANY_LANE };
     return isLaneName(lane) || lane === RECRUIT_ANY_LANE
       ? { ok: true, lane: lane as RecruitLane }
