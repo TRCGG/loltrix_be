@@ -76,6 +76,7 @@ const noticeView = {
 const linkedPlayerCode = sql<
   string | null
 >`(SELECT ra.player_code FROM riot_puuid_map m JOIN riot_account ra ON ra.puuid = m.puuid WHERE m.api_puuid = "riot_link"."api_puuid" AND ra.is_deleted = false)`;
+const linkIsUnmapped = sql`NOT EXISTS (SELECT 1 FROM riot_puuid_map m WHERE m.api_puuid = "riot_link"."api_puuid")`;
 
 const linkView = {
   riotName: riotLink.riotName,
@@ -693,17 +694,27 @@ export class RiotLinkService {
     });
   }
 
-  public async rankForAccount(playerCode: string): Promise<RiotRankView | null> {
+  /**
+   * 매핑이 없는 기록은 기록에 남은 이름으로 연동을 찾는다. 그 이름은 마지막 리플 때 것이라 지금은 남의 이름일 수 있어,
+   * 다른 기록에 매핑된 연동은 고르지 않는다. 티어에만 쓰고, playerCode·부캐는 매핑으로만 잇는다.
+   */
+  public async rankForAccount(
+    playerCode: string,
+    recordRiotId: RiotIdInput,
+  ): Promise<RiotRankView | null> {
     const [rank] = await db
       .select(rankView)
       .from(riotLink)
       .innerJoin(riotPuuidMap, eq(riotPuuidMap.apiPuuid, riotLink.apiPuuid))
       .innerJoin(riotAccount, eq(riotAccount.puuid, riotPuuidMap.puuid))
       .where(and(eq(riotAccount.playerCode, playerCode), eq(riotAccount.isDeleted, false)));
-    return rank ?? null;
+    return rank ?? this.rankByRiotId(recordRiotId, true);
   }
 
-  public async rankByRiotId({ riotName, riotTag }: RiotIdInput): Promise<RiotRankView | null> {
+  public async rankByRiotId(
+    { riotName, riotTag }: RiotIdInput,
+    unmappedOnly = false,
+  ): Promise<RiotRankView | null> {
     // 연동 이름은 매일 갱신 때 개명을 따라가므로, 그 사이엔 이름을 넘긴 옛 주인의 연동에도 같은 이름이 남아 있다.
     const [rank] = await db
       .select(rankView)
@@ -712,6 +723,7 @@ export class RiotLinkService {
         and(
           sql`lower(${riotLink.riotName}) = lower(${riotName})`,
           sql`lower(${riotLink.riotNameTag}) = lower(${riotTag})`,
+          unmappedOnly ? linkIsUnmapped : undefined,
         ),
       )
       .orderBy(desc(riotLink.verifiedDate))

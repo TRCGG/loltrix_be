@@ -1100,12 +1100,15 @@ describe('마이페이지', () => {
 });
 
 describe('전적 검색 티어', () => {
+  const recordRiotId = { riotName: 'Hide on bush', riotTag: 'KR1' };
+
   test('그 기록이 연동된 기록이면 연동의 티어를 준다', async () => {
     const rank = { soloTier: 'MASTER', soloDivision: null, soloLp: 139 };
     queue = [[rank]];
 
-    await expect(service.rankForAccount('PLR_000001')).resolves.toEqual(rank);
+    await expect(service.rankForAccount('PLR_000001', recordRiotId)).resolves.toEqual(rank);
 
+    expect(calls).toHaveLength(1);
     const [mapJoin, accountJoin] = (calls[0].args.innerJoin as [unknown, unknown][]).map(
       ([, on]) => render(on).sql,
     );
@@ -1118,10 +1121,29 @@ describe('전적 검색 티어', () => {
     expect(where.params).toEqual(['PLR_000001', false]);
   });
 
-  test('연동이 없으면 null', async () => {
-    queue = [[]];
+  test('매핑이 없으면 기록의 이름으로 찾되, 다른 기록에 매핑된 연동은 고르지 않는다', async () => {
+    const rank = { soloTier: 'GOLD', soloDivision: 'II', soloLp: 57 };
+    queue = [[], [rank]];
 
-    await expect(service.rankForAccount('PLR_000001')).resolves.toBeNull();
+    await expect(service.rankForAccount('PLR_000001', recordRiotId)).resolves.toEqual(rank);
+
+    const byName = calls[1];
+    expect(byName.args.from[0]).toBe(riotLink);
+    const { sql: text, params } = queryBuilder
+      .select()
+      .from(riotLink)
+      .where(byName.args.where[0] as SQL)
+      .toSQL();
+    expect(text).toContain(
+      'where (lower("riot_link"."riot_name") = lower($1) and lower("riot_link"."riot_name_tag") = lower($2) and NOT EXISTS (SELECT 1 FROM riot_puuid_map m WHERE m.api_puuid = "riot_link"."api_puuid"))',
+    );
+    expect(params).toEqual(['Hide on bush', 'KR1']);
+  });
+
+  test('매핑도 같은 이름의 연동도 없으면 null', async () => {
+    queue = [[], []];
+
+    await expect(service.rankForAccount('PLR_000001', recordRiotId)).resolves.toBeNull();
   });
 });
 
