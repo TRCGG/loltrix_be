@@ -19,6 +19,7 @@ export const RECRUIT_TIERS = [
   'CHALLENGER',
 ] as const;
 export const RECRUIT_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+export const RECRUIT_STATUSES = ['OPEN', 'CONFIRMED', 'ENDED'] as const;
 
 export type RecruitType = (typeof RECRUIT_TYPES)[number];
 export type RecruitPositionMode = (typeof RECRUIT_POSITION_MODES)[number];
@@ -28,6 +29,7 @@ export type RecruitStartMode = (typeof RECRUIT_START_MODES)[number];
 export type RecruitLane = (typeof RECRUIT_LANES)[number] | typeof RECRUIT_ANY_LANE;
 export type RecruitTier = (typeof RECRUIT_TIERS)[number];
 export type RecruitDay = (typeof RECRUIT_DAYS)[number];
+export type RecruitStatus = (typeof RECRUIT_STATUSES)[number];
 
 export const RECRUIT_TITLE_MAX = 30;
 export const RECRUIT_PRIZE_GIVER_MAX = 20;
@@ -41,6 +43,8 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const RECRUIT_CLOSE_AFTER_MS = 6 * HOUR_MS;
 export const RECRUIT_TIME_CONFLICT_MS = 2 * HOUR_MS;
 export const RECRUIT_POST_HOUR_KST = 12;
+/** 대타를 2명까지 허용한다. */
+export const RECRUIT_END_MIN_MEMBERS = 8;
 
 /** 신청자가 있으면 바꿀 수 없는 필드. 이미 신청한 사람의 자격이나 자리가 달라진다. */
 export const RECRUIT_LOCKED_FIELDS = [
@@ -137,6 +141,9 @@ export interface RecruitDetail {
   startDate: Date | null;
   closeDate: Date;
   isClosed: boolean;
+  status: RecruitStatus;
+  confirmDate: Date | null;
+  endMatchId: string | null;
   condition: { minTier: string | null; maxTier: string | null; minGames: number };
   prize: { giver: string | null; item: string | null } | null;
   createdBy: MemberView;
@@ -157,6 +164,9 @@ export interface RecruitListItem {
   startDate: Date | null;
   closeDate: Date;
   isClosed: boolean;
+  status: RecruitStatus;
+  confirmDate: Date | null;
+  endMatchId: string | null;
   entryCount: number;
   fullTeamCount: number;
   capacity: number;
@@ -188,6 +198,8 @@ export const RECRUIT_LOG_TYPES = [
   'LANE_CHANGE',
   'PROMOTE',
   'TEAM_CONFIRM',
+  'CONFIRM',
+  'END',
   'CLOSE',
 ] as const;
 export type RecruitLogType = (typeof RECRUIT_LOG_TYPES)[number];

@@ -18,8 +18,10 @@ import {
 import { mainAccountMap, subAccountLink } from '../database/subAccountLink.js';
 import { BusinessError } from '../types/error.js';
 import {
+  HOUR_MS,
   MemberView,
   MyEntryView,
+  RECRUIT_END_MIN_MEMBERS,
   RECRUIT_LOCKED_FIELDS,
   RECRUIT_TIME_CONFLICT_MS,
   RecruitActor,
@@ -37,10 +39,12 @@ import {
   RecruitPositionMode,
   RecruitSeries,
   RecruitStartMode,
+  RecruitStatus,
   RecruitUpdateInput,
 } from '../types/recruit.js';
 import {
   closeDateOf,
+  fillsFirstTeam,
   isFull,
   isStartDateAllowed,
   isTierEligible,
@@ -180,6 +184,11 @@ export const insertRecruitLogs = async (executor: DbOrTx, logs: InsertRecruitLog
 
 const isClosedAt = (r: Pick<Recruit, 'closeDate'>, now: Date) =>
   r.closeDate.getTime() <= now.getTime();
+
+const statusOf = (r: Pick<Recruit, 'closeDate' | 'confirmDate'>, now: Date): RecruitStatus => {
+  if (isClosedAt(r, now)) return 'ENDED';
+  return r.confirmDate ? 'CONFIRMED' : 'OPEN';
+};
 
 const isActive = (e: RecruitEntry) => e.cancelDate === null;
 
@@ -365,6 +374,9 @@ export class RecruitService {
       startDate: row.startDate,
       closeDate: row.closeDate,
       isClosed: isClosedAt(row, now),
+      status: statusOf(row, now),
+      confirmDate: row.confirmDate,
+      endMatchId: row.endMatchId,
       condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
       prize:
         row.prizeGiver || row.prizeItem ? { giver: row.prizeGiver, item: row.prizeItem } : null,
@@ -428,6 +440,9 @@ export class RecruitService {
         startDate: row.startDate,
         closeDate: row.closeDate,
         isClosed: isClosedAt(row, now),
+        status: statusOf(row, now),
+        confirmDate: row.confirmDate,
+        endMatchId: row.endMatchId,
         entryCount: own.length,
         fullTeamCount,
         capacity: layout.capacity,
@@ -516,7 +531,7 @@ export class RecruitService {
         .set({
           ...config,
           closeDate: closeDateOf(config.startMode, config.startDate, row.createDate),
-          ...(layoutChanged ? { teamCount: 1, waitOpen: false } : {}),
+          ...(layoutChanged ? { teamCount: 1, waitOpen: false, confirmDate: null } : {}),
         })
         .where(eq(recruit.id, row.id))
         .returning();
@@ -635,6 +650,10 @@ export class RecruitService {
         throw fail(messages[placement.error], 409, placement.error);
       }
 
+      const confirms =
+        row.confirmDate === null &&
+        fillsFirstTeam(layout, seated(entries), placement.teamNo, lane.lane);
+
       const seq = row.entrySeq + 1;
       await tx.insert(recruitEntry).values({
         recruitId: row.id,
@@ -662,6 +681,7 @@ export class RecruitService {
           entrySeq: seq,
           waitOpen: placement.waitOpen,
           teamCount: placement.promoteWaitTo ?? row.teamCount,
+          ...(confirms ? { confirmDate: now } : {}),
         })
         .where(eq(recruit.id, row.id))
         .returning();
@@ -675,6 +695,7 @@ export class RecruitService {
           createDate: now,
         },
       ];
+      if (confirms) logs.push({ recruitId: row.id, eventType: 'CONFIRM', createDate: now });
       if (placement.promoteWaitTo !== null) {
         logs.push({
           recruitId: row.id,
@@ -853,7 +874,7 @@ export class RecruitService {
   }
 
   /**
-   * @desc 참가 로그 조회 (오래된 순). 마감됐으면 끝에 CLOSE를 붙인다
+   * @desc 참가 로그 조회 (오래된 순). 리플 없이 시간으로 마감됐으면 끝에 CLOSE를 붙인다
    */
   async listLogs(guildId: string, id: number, now = new Date()): Promise<RecruitLogView[]> {
     const row = await this.findRecruit(guildId, id);
@@ -861,7 +882,7 @@ export class RecruitService {
       .select()
       .from(recruitLog)
       .where(eq(recruitLog.recruitId, row.id))
-      .orderBy(asc(recruitLog.id));
+      .orderBy(asc(recruitLog.createDate), asc(recruitLog.id));
     const profiles = await this.loadProfiles(
       guildId,
       rows.flatMap((r) => [r.actorMemberId, r.targetMemberId].filter((m): m is string => !!m)),
@@ -875,7 +896,7 @@ export class RecruitService {
       detail: r.detail ?? null,
       createDate: r.createDate,
     }));
-    if (isClosedAt(row, now)) {
+    if (isClosedAt(row, now) && !row.endMatchId) {
       logs.push({
         type: 'CLOSE',
         actor: null,
@@ -885,6 +906,82 @@ export class RecruitService {
       });
     }
     return logs;
+  }
+
+  /**
+   * @desc 확정된 내전 중 그 경기 리플이 올라온 모집을 종료한다. 잡에서 부른다.
+   */
+  async endByReplays(now = new Date()) {
+    // 잡이 잠시 멈췄어도 마감 직전에 올라온 리플을 놓치지 않게 마감 직후 모집까지 본다.
+    const lookback = new Date(now.getTime() - HOUR_MS);
+    // custom_match.create_date는 스키마상 TZ 없는 timestamp라 캐스팅 없이 읽으면 로컬 시각으로 해석될 수 있다.
+    const { rows } = await db.execute<{
+      recruit_id: number;
+      match_id: string;
+      match_date: Date;
+    }>(sql`
+      SELECT DISTINCT ON (c.recruit_id) c.recruit_id, c.match_id, c.match_date
+      FROM (
+        SELECT r.id AS recruit_id, cm.id AS match_id, cm.create_date::timestamptz AS match_date
+        FROM recruit r
+        JOIN recruit_entry e ON e.recruit_id = r.id AND e.cancel_date IS NULL AND e.team_no IS NOT NULL
+        JOIN riot_link rl ON rl.discord_member_id = e.member_id
+        JOIN riot_puuid_map pm ON pm.api_puuid = rl.api_puuid
+        JOIN riot_account ra ON ra.puuid = pm.puuid AND ra.is_deleted = false
+        JOIN match_participant mp ON mp.player_code = ra.player_code AND mp.is_deleted = false
+        JOIN custom_match cm ON cm.id = mp.custom_match_id
+        WHERE r.recruit_type = 'CUSTOM'
+          AND r.confirm_date IS NOT NULL
+          AND r.end_match_id IS NULL
+          AND r.close_date > ${lookback}
+          AND cm.guild_id = r.guild_id
+          AND cm.game_type = '1'
+          AND cm.is_deleted = false
+          AND cm.create_date >= COALESCE(r.start_date, r.confirm_date)
+          AND cm.create_date < r.close_date
+          AND NOT EXISTS (SELECT 1 FROM recruit u WHERE u.end_match_id = cm.id)
+        GROUP BY r.id, cm.id, cm.create_date, e.team_no
+        HAVING COUNT(DISTINCT e.member_id) >= ${RECRUIT_END_MIN_MEMBERS}
+      ) c
+      ORDER BY c.recruit_id, c.match_date, c.match_id
+    `);
+
+    let ended = 0;
+    let failed = 0;
+    // 같은 경기가 두 모집의 후보로 동시에 잡히면 먼저 처리한 쪽만 쓴다(end_match_id 유니크).
+    const used = new Set<string>();
+    for (const candidate of rows) {
+      if (used.has(candidate.match_id)) continue;
+      const matchDate = new Date(candidate.match_date);
+      try {
+        await db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(recruit)
+            .where(eq(recruit.id, candidate.recruit_id))
+            .for('update');
+          if (!row || row.endMatchId || !row.confirmDate || isClosedAt(row, matchDate)) return;
+          await tx
+            .update(recruit)
+            .set({ closeDate: matchDate, endMatchId: candidate.match_id })
+            .where(eq(recruit.id, row.id));
+          await insertRecruitLogs(tx, [
+            {
+              recruitId: row.id,
+              eventType: 'END',
+              detail: { customMatchId: candidate.match_id },
+              createDate: matchDate,
+            },
+          ]);
+          ended += 1;
+          used.add(candidate.match_id);
+        });
+      } catch (error) {
+        failed += 1;
+        console.error(`[recruitEnd] 모집 ${candidate.recruit_id} 종료 실패`, error);
+      }
+    }
+    return { ended, failed };
   }
 }
 

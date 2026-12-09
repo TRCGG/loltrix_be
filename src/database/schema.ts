@@ -1234,6 +1234,8 @@ export const recruit = pgTable(
     teamCount: smallint('team_count').notNull().default(1),
     waitOpen: boolean('wait_open').notNull().default(false),
     entrySeq: integer('entry_seq').notNull().default(0),
+    confirmDate: timestamp('confirm_date', { withTimezone: true }),
+    endMatchId: varchar('end_match_id', { length: 255 }),
     createdBy: varchar('created_by', { length: 64 }).notNull(),
     createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
     updateDate: timestamp('update_date', { withTimezone: true })
@@ -1241,7 +1243,12 @@ export const recruit = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (t) => [index('idx_recruit_guild_close').on(t.guildId, t.closeDate)],
+  (t) => [
+    index('idx_recruit_guild_close').on(t.guildId, t.closeDate),
+    uniqueIndex('uq_recruit_end_match')
+      .on(t.endMatchId)
+      .where(sql`${t.endMatchId} IS NOT NULL`),
+  ],
 );
 
 export type Recruit = typeof recruit.$inferSelect;
