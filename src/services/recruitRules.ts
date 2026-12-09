@@ -59,6 +59,13 @@ export const isVacant = (
 export const isFull = (layout: RecruitLayout, entries: SeatedEntry[], teamNo: number | null) =>
   inSeat(entries, teamNo).length >= layout.capacity;
 
+export const fillsFirstTeam = (
+  layout: RecruitLayout,
+  entries: SeatedEntry[],
+  teamNo: number | null,
+  lane: string | null,
+) => teamNo === 1 && isFull(layout, [...entries, { id: 0, teamNo, lane, seq: 0 }], 1);
+
 export type PlacementError = 'recruit-full' | 'recruit-wait-not-open' | 'recruit-lane-full';
 
 export type Placement =

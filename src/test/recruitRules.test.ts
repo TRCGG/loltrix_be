@@ -2,6 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import {
   closeDateOf,
   dueOccurrence,
+  fillsFirstTeam,
   isStartDateAllowed,
   isTierEligible,
   layoutOf,
@@ -115,6 +116,27 @@ describe('placeEntry — 그 밖의 종류', () => {
       ok: false,
       error: 'recruit-full',
     });
+  });
+});
+
+describe('fillsFirstTeam', () => {
+  test('1팀 마지막 자리를 채우면 참', () => {
+    const nine = fullTeam(1).slice(1);
+    expect(fillsFirstTeam(laneCustom, nine, 1, 'TOP')).toBe(true);
+    expect(fillsFirstTeam(laneCustom, nine.slice(1), 1, 'TOP')).toBe(false);
+  });
+
+  test('대기나 2팀에 들어가는 건 확정이 아니다', () => {
+    expect(fillsFirstTeam(freeCustom, fullTeam(1), null, null)).toBe(false);
+    expect(fillsFirstTeam(laneCustom, [...fullTeam(1), ...fullTeam(2).slice(1)], 2, 'TOP')).toBe(
+      false,
+    );
+  });
+
+  test('자랭은 5명, 칼바람 10인은 10명에서 찬다', () => {
+    const four = Array.from({ length: 4 }, () => seat(1, 'ANY'));
+    expect(fillsFirstTeam(flex, four, 1, 'ANY')).toBe(true);
+    expect(fillsFirstTeam(aram10, four, 1, null)).toBe(false);
   });
 });
 

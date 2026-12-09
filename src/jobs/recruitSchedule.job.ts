@@ -1,4 +1,5 @@
 import { schedule, type ScheduledTask } from 'node-cron';
+import { recruitService } from '../services/recruit.service.js';
 import { recruitScheduleService } from '../services/recruitSchedule.service.js';
 
 // 올릴 회차는 실행 시각이 아니라 지금 시각으로 계산하고 이미 올린 회차는 건너뛴다.
@@ -17,6 +18,15 @@ const run = async () => {
     }
   } catch (error) {
     console.error('[recruitSchedule] 실행 실패', error);
+  }
+  // 리플 저장 경로는 건드리지 않기로 해서 종료는 여기서 확인한다. 그래서 최대 10분 늦게 종료된다.
+  try {
+    const { ended, failed } = await recruitService.endByReplays();
+    if (ended > 0 || failed > 0) {
+      console.log(`[recruitSchedule] 리플로 모집 ${ended}건 종료, 실패 ${failed}건`);
+    }
+  } catch (error) {
+    console.error('[recruitSchedule] 리플 종료 확인 실패', error);
   }
 };
 

@@ -174,7 +174,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -246,7 +246,7 @@ router.get(
   '/:guildId/:recruitId/logs',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 참가 로그'
-    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CLOSE. actor가 null이면 서버가 한 일. 마감됐으면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
+    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 리플 없이 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
