@@ -406,6 +406,7 @@ export class RecruitService {
                 key: m.key,
                 round: m.round,
                 room: m.room,
+                from: m.from,
                 teamA: m.teamA,
                 teamB: m.teamB,
                 winnerTeam: m.winnerTeam,
