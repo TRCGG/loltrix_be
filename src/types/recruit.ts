@@ -3,6 +3,8 @@ export const RECRUIT_POSITION_MODES = ['LANE', 'FREE', 'AUTO'] as const;
 export const RECRUIT_SERIES = ['TWO', 'BO3', 'BO5'] as const;
 export const RECRUIT_BAN_PICKS = ['NORMAL', 'FEARLESS'] as const;
 export const RECRUIT_ARAM_SIZES = [5, 10] as const;
+/** 20·40명은 5인 팀으로 나눠 대진표를 만든다. */
+export const RECRUIT_CUSTOM_SIZES = [10, 20, 40] as const;
 export const RECRUIT_START_MODES = ['TIME', 'MOBASI'] as const;
 export const RECRUIT_LANES = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'] as const;
 export const RECRUIT_ANY_LANE = 'ANY';
@@ -45,12 +47,16 @@ export const RECRUIT_TIME_CONFLICT_MS = 2 * HOUR_MS;
 export const RECRUIT_POST_HOUR_KST = 12;
 /** 대타를 2명까지 허용한다. */
 export const RECRUIT_END_MIN_MEMBERS = 8;
+export const RECRUIT_BRACKET_TEAM_SIZE = 5;
+/** 팀당 대타를 1명까지 허용한다(10명 내전 종료 기준과 같은 비율). */
+export const RECRUIT_BRACKET_MIN_MEMBERS = 4;
 
 /** 신청자가 있으면 바꿀 수 없는 필드. 이미 신청한 사람의 자격이나 자리가 달라진다. */
 export const RECRUIT_LOCKED_FIELDS = [
   'recruitType',
   'positionMode',
   'aramSize',
+  'customSize',
   'minTier',
   'maxTier',
   'minGames',
@@ -64,6 +70,7 @@ export interface RecruitConfigInput {
   series?: RecruitSeries | null;
   banPick?: RecruitBanPick | null;
   aramSize?: number | null;
+  customSize?: number | null;
   startMode: RecruitStartMode;
   startDate?: string | null;
   minTier?: RecruitTier | null;
@@ -137,6 +144,7 @@ export interface RecruitDetail {
   series: RecruitSeries | null;
   banPick: RecruitBanPick | null;
   aramSize: number | null;
+  customSize: number | null;
   startMode: RecruitStartMode;
   startDate: Date | null;
   closeDate: Date;
@@ -152,6 +160,23 @@ export interface RecruitDetail {
   cancels: RecruitCancelView[];
   me: { entry: MyEntryView | null; canEdit: boolean; canCancelOthers: boolean };
   lockedFields: RecruitLockedField[];
+  bracket: RecruitBracketView | null;
+}
+
+export interface RecruitBracketMatchView {
+  key: string;
+  round: number;
+  room: number | null;
+  teamA: number | null;
+  teamB: number | null;
+  winnerTeam: number | null;
+  customMatchId: string | null;
+  decidedBy: MemberView | null;
+  decideDate: Date | null;
+}
+
+export interface RecruitBracketView {
+  matches: RecruitBracketMatchView[];
 }
 
 export interface RecruitListItem {
@@ -160,6 +185,7 @@ export interface RecruitListItem {
   scheduleId: number | null;
   recruitType: RecruitType;
   positionMode: RecruitPositionMode | null;
+  customSize: number | null;
   startMode: RecruitStartMode;
   startDate: Date | null;
   closeDate: Date;
@@ -199,6 +225,8 @@ export const RECRUIT_LOG_TYPES = [
   'PROMOTE',
   'TEAM_CONFIRM',
   'CONFIRM',
+  'BRACKET_DRAW',
+  'MATCH_RESULT',
   'END',
   'CLOSE',
 ] as const;

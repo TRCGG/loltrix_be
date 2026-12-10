@@ -19,7 +19,7 @@ const run = async () => {
   } catch (error) {
     console.error('[recruitSchedule] 실행 실패', error);
   }
-  // 리플 저장 경로는 건드리지 않기로 해서 종료는 여기서 확인한다. 그래서 최대 10분 늦게 종료된다.
+  // 리플 저장 경로는 건드리지 않기로 해서 리플로 하는 종료·대진 결과는 여기서 확인한다. 그래서 최대 10분 늦게 반영된다.
   try {
     const { ended, failed } = await recruitService.endByReplays();
     if (ended > 0 || failed > 0) {
@@ -27,6 +27,14 @@ const run = async () => {
     }
   } catch (error) {
     console.error('[recruitSchedule] 리플 종료 확인 실패', error);
+  }
+  try {
+    const { decided, failed } = await recruitService.advanceBrackets();
+    if (decided > 0 || failed > 0) {
+      console.log(`[recruitSchedule] 리플로 대진 결과 ${decided}건 반영, 실패 ${failed}건`);
+    }
+  } catch (error) {
+    console.error('[recruitSchedule] 대진 결과 확인 실패', error);
   }
 };
 

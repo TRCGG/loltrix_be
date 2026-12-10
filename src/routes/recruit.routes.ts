@@ -16,6 +16,7 @@ import {
   listRecruitLogs,
   listRecruits,
   listRecruitSchedules,
+  setRecruitMatchResult,
   updateRecruit,
   updateRecruitSchedule,
 } from '../controllers/recruit.controller.js';
@@ -58,6 +59,7 @@ const recruitFields = {
   series: z.enum(RECRUIT_SERIES).nullish(),
   banPick: z.enum(RECRUIT_BAN_PICKS).nullish(),
   aramSize: z.union([z.literal(5), z.literal(10)]).nullish(),
+  customSize: z.union([z.literal(10), z.literal(20), z.literal(40)]).nullish(),
   startMode: z.enum(RECRUIT_START_MODES),
   startDate: z.iso.datetime({ offset: true }).nullish(),
   minTier: tier,
@@ -95,6 +97,10 @@ export const recruitApplySchema = z.object({
 export const recruitLaneSchema = z.object({
   params: recruitParams,
   body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]) }),
+});
+export const recruitMatchResultSchema = z.object({
+  params: recruitParams.extend({ matchKey: z.string().regex(/^[A-Z0-9-]{1,16}$/) }),
+  body: z.object({ winnerTeam: z.number().int().min(1).nullable() }),
 });
 export const recruitCancelSchema = z.object({
   params: recruitParams,
@@ -162,7 +168,7 @@ router.post(
   '/:guildId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 만들기'
-    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
+    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·banPick 필수, customSize(10·20·40, 생략 시 10)가 10이면 series도 필수이고 20·40이면 series를 보내지 않는다. ARAM은 aramSize 필수. TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -174,7 +180,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다. 20·40명 내전은 5인 팀이 4·8개이고 대기가 없으며, 정원이 다 차면 추첨한 대진표가 bracket에 나온다(추첨 전 null).'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -186,7 +192,7 @@ router.patch(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 수정'
-    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
+    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·customSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -246,12 +252,25 @@ router.get(
   '/:guildId/:recruitId/logs',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 참가 로그'
-    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 리플 없이 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
+    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, BRACKET_DRAW, MATCH_RESULT, END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 대진표가 끝나 종료되면 END(detail 없음), 그 밖에 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
   validateRequest(recruitDetailSchema),
   listRecruitLogs,
+);
+
+router.put(
+  '/:guildId/:recruitId/bracket/:matchKey',
+  /* #swagger.tags = ['Recruit']
+    #swagger.summary = '게임모집 대진 결과 입력'
+    #swagger.description = '만든 사람과 운영진만. 20·40명 내전 대진표 한 칸의 승자 팀 번호를 정하거나 바꾸고, null이면 비운다. 마감 뒤에도 된다. 실패 type: bracket-not-found(추첨 전), bracket-match-not-found, bracket-match-not-ready(두 팀이 아직 안 정해짐), bracket-match-locked(다음 칸 결과가 이미 남), recruit-invalid-input(두 팀이 아닌 번호). 응답은 상세와 같다.'
+    #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
+    #swagger.parameters['matchKey'] = { in: 'path', description: 'R1-1~R1-4, WIN·LOSE(20명), WIN-A·WIN-B·LOSE-A·LOSE-B·WIN-WIN·WIN-LOSE·LOSE-WIN(40명)', required: true, type: 'string' }
+  */
+  ...member,
+  validateRequest(recruitMatchResultSchema),
+  setRecruitMatchResult,
 );
 
 const manager = [
