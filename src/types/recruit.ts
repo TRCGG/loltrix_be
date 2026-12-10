@@ -163,10 +163,17 @@ export interface RecruitDetail {
   bracket: RecruitBracketView | null;
 }
 
+export interface RecruitBracketSourceView {
+  key: string;
+  take: 'WIN' | 'LOSE';
+}
+
 export interface RecruitBracketMatchView {
   key: string;
   round: number;
   room: number | null;
+  /** [0]이 teamA, [1]이 teamB 자리로 들어간다. 1판은 null. */
+  from: [RecruitBracketSourceView, RecruitBracketSourceView] | null;
   teamA: number | null;
   teamB: number | null;
   winnerTeam: number | null;

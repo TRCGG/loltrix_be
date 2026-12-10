@@ -180,7 +180,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다. 20·40명 내전은 5인 팀이 4·8개이고 대기가 없으며, 정원이 다 차면 추첨한 대진표가 bracket에 나온다(추첨 전 null).'
+    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다. 20·40명 내전은 5인 팀이 4·8개이고 대기가 없으며, 정원이 다 차면 추첨한 대진표가 bracket에 나온다(추첨 전 null). 칸마다 from은 어느 칸의 승자(WIN)·패자(LOSE)가 teamA·teamB로 들어오는지이고 1판은 null.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
