@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm';
+import { randomInt } from 'node:crypto';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, sql } from 'drizzle-orm';
 import { db, DbOrTx } from '../database/connectionPool.js';
 import {
   customMatch,
@@ -11,6 +12,8 @@ import {
   RecruitEntry,
   recruitEntry,
   recruitLog,
+  RecruitMatch,
+  recruitMatch,
   riotAccount,
   riotLink,
   riotPuuidMap,
@@ -26,6 +29,7 @@ import {
   RECRUIT_TIME_CONFLICT_MS,
   RecruitActor,
   RecruitBanPick,
+  RecruitBracketView,
   RecruitCancelView,
   RecruitConfigInput,
   RecruitDetail,
@@ -43,17 +47,26 @@ import {
   RecruitUpdateInput,
 } from '../types/recruit.js';
 import {
+  BracketResult,
+  bracketSlots,
   closeDateOf,
-  fillsFirstTeam,
+  confirmsWith,
+  dependentsOf,
+  drawFirstRound,
+  initialTeamCount,
+  isBracketComplete,
   isFull,
   isStartDateAllowed,
   isTierEligible,
   isTierRangeValid,
   layoutOf,
+  matchReplay,
   normalizeLane,
   pickPromotion,
   placeEntry,
   planLaneChange,
+  ReplaySides,
+  resolveBracket,
   SeatedEntry,
 } from './recruitRules.js';
 
@@ -67,6 +80,9 @@ const recruitNotFound = () => fail('Recruit not found', 404, 'recruit-not-found'
 const forbidden = () => fail('You cannot manage this recruit', 403, 'recruit-forbidden');
 const closed = () => fail('This recruit is closed', 409, 'recruit-closed');
 const invalid = (message: string) => fail(message, 400, 'recruit-invalid-input');
+const bracketNotFound = () => fail('Bracket not found', 404, 'bracket-not-found');
+
+const WIN_RESULT = '승';
 
 type Config = {
   title: string;
@@ -75,6 +91,7 @@ type Config = {
   series: RecruitSeries | null;
   banPick: RecruitBanPick | null;
   aramSize: number | null;
+  customSize: number | null;
   startMode: RecruitStartMode;
   startDate: Date | null;
   minTier: string | null;
@@ -100,14 +117,21 @@ export const resolveConfig = (
     return null;
   };
   const isCustom = merged.recruitType === 'CUSTOM';
+  const customSize = isCustom ? (merged.customSize ?? 10) : drop('customSize', 'unless CUSTOM');
+  const isBracket = isCustom && customSize !== 10;
+  const series = () => {
+    if (!isCustom) return drop('series', 'unless CUSTOM');
+    return isBracket ? drop('series', 'for 20 or 40-player CUSTOM') : (merged.series ?? null);
+  };
   const config: Config = {
     title: merged.title,
     recruitType: merged.recruitType,
     positionMode: isCustom ? (merged.positionMode ?? null) : drop('positionMode', 'unless CUSTOM'),
-    series: isCustom ? (merged.series ?? null) : drop('series', 'unless CUSTOM'),
+    series: series(),
     banPick: isCustom ? (merged.banPick ?? null) : drop('banPick', 'unless CUSTOM'),
     aramSize:
       merged.recruitType === 'ARAM' ? (merged.aramSize ?? null) : drop('aramSize', 'unless ARAM'),
+    customSize,
     startMode: merged.startMode,
     startDate:
       merged.startMode === 'TIME' ? (merged.startDate ?? null) : drop('startDate', 'for MOBASI'),
@@ -119,7 +143,9 @@ export const resolveConfig = (
   };
   if (isCustom) {
     CUSTOM_ONLY.forEach((key) => {
-      if (!config[key]) throw invalid(`${key} is required for CUSTOM`);
+      if (!config[key] && !(key === 'series' && isBracket)) {
+        throw invalid(`${key} is required for CUSTOM`);
+      }
     });
   }
   if (config.recruitType === 'ARAM' && !config.aramSize)
@@ -145,6 +171,10 @@ const toConfigPatch = (input: RecruitUpdateInput): Partial<Config> => {
   return patch;
 };
 
+// 정기 내전이 올린 글처럼 인원을 따로 정하지 않은 내전은 10명이다.
+const customSizeOf = (r: Pick<Recruit, 'recruitType' | 'customSize'>) =>
+  r.recruitType === 'CUSTOM' ? (r.customSize ?? 10) : null;
+
 const configOf = (r: Recruit): Config => ({
   title: r.title,
   recruitType: r.recruitType as RecruitType,
@@ -152,6 +182,7 @@ const configOf = (r: Recruit): Config => ({
   series: r.series as RecruitSeries | null,
   banPick: r.banPick as RecruitBanPick | null,
   aramSize: r.aramSize,
+  customSize: customSizeOf(r),
   startMode: r.startMode as RecruitStartMode,
   startDate: r.startDate,
   minTier: r.minTier,
@@ -191,6 +222,13 @@ const statusOf = (r: Pick<Recruit, 'closeDate' | 'confirmDate'>, now: Date): Rec
 };
 
 const isActive = (e: RecruitEntry) => e.cancelDate === null;
+
+const toResult = (m: RecruitMatch): BracketResult => ({
+  key: m.matchKey,
+  teamA: m.teamA,
+  teamB: m.teamB,
+  winnerTeam: m.winnerTeam,
+});
 
 const seated = (entries: RecruitEntry[]): SeatedEntry[] =>
   entries.filter(isActive).map((e) => ({ id: e.id, teamNo: e.teamNo, lane: e.lane, seq: e.seq }));
@@ -302,10 +340,12 @@ export class RecruitService {
     const layout = layoutOf(row);
     const active = entries.filter(isActive);
     const cancelled = entries.filter((e) => !isActive(e));
+    const matches = layout.fixedTeams ? await this.findMatches(row.id, executor) : [];
     const memberIds = [
       row.createdBy,
       ...entries.map((e) => e.memberId),
       ...cancelled.flatMap((e) => (e.cancelledBy ? [e.cancelledBy] : [])),
+      ...matches.flatMap((m) => (m.decidedBy ? [m.decidedBy] : [])),
     ];
     const [profiles, riot] = await Promise.all([
       this.loadProfiles(row.guildId, memberIds, executor),
@@ -356,6 +396,26 @@ export class RecruitService {
         cancelledBy: e.cancelledBy ? memberView(e.cancelledBy) : null,
         cancelDate: e.cancelDate as Date,
       }));
+    const bracket: RecruitBracketView | null =
+      layout.fixedTeams && matches.length > 0
+        ? {
+            matches: resolveBracket(layout.fixedTeams, matches.map(toResult)).map((m) => {
+              const s = matches.find((x) => x.matchKey === m.key);
+              const decided = m.winnerTeam !== null;
+              return {
+                key: m.key,
+                round: m.round,
+                room: m.room,
+                teamA: m.teamA,
+                teamB: m.teamB,
+                winnerTeam: m.winnerTeam,
+                customMatchId: decided ? (s?.customMatchId ?? null) : null,
+                decidedBy: decided && s?.decidedBy ? memberView(s.decidedBy) : null,
+                decideDate: decided ? (s?.decideDate ?? null) : null,
+              };
+            }),
+          }
+        : null;
     const mine = active.find((e) => e.memberId === actor.memberId);
     const myEntry: MyEntryView | null = mine
       ? { entryId: mine.id, order: mine.seq, teamNo: mine.teamNo, lane: mine.lane as RecruitLane }
@@ -370,6 +430,7 @@ export class RecruitService {
       series: row.series as RecruitSeries | null,
       banPick: row.banPick as RecruitBanPick | null,
       aramSize: row.aramSize,
+      customSize: customSizeOf(row),
       startMode: row.startMode as RecruitStartMode,
       startDate: row.startDate,
       closeDate: row.closeDate,
@@ -393,7 +454,12 @@ export class RecruitService {
         canCancelOthers: actor.isManager,
       },
       lockedFields: active.length > 0 ? [...RECRUIT_LOCKED_FIELDS] : [],
+      bracket,
     };
+  }
+
+  private async findMatches(recruitId: number, executor: DbOrTx = db) {
+    return executor.select().from(recruitMatch).where(eq(recruitMatch.recruitId, recruitId));
   }
 
   /**
@@ -436,6 +502,7 @@ export class RecruitService {
         scheduleId: row.scheduleId,
         recruitType: row.recruitType as RecruitType,
         positionMode: row.positionMode as RecruitPositionMode | null,
+        customSize: customSizeOf(row),
         startMode: row.startMode as RecruitStartMode,
         startDate: row.startDate,
         closeDate: row.closeDate,
@@ -471,6 +538,7 @@ export class RecruitService {
           guildId,
           ...config,
           closeDate: closeDateOf(config.startMode, config.startDate, now),
+          teamCount: initialTeamCount(layoutOf(config)),
           createdBy: actor.memberId,
           createDate: now,
         })
@@ -525,16 +593,35 @@ export class RecruitService {
       const layoutChanged =
         config.recruitType !== current.recruitType ||
         config.positionMode !== current.positionMode ||
-        config.aramSize !== current.aramSize;
+        config.aramSize !== current.aramSize ||
+        config.customSize !== current.customSize;
+      if (row.scheduleId !== null && config.customSize !== current.customSize) {
+        throw invalid('customSize cannot be changed for a scheduled recruit');
+      }
+      // 대진은 한 번만 추첨한다. 추첨 뒤 신청자가 모두 빠져 잠금이 풀려도 자리 모양은 바꾸지 않는다.
+      if (layoutChanged && row.confirmDate && layoutOf(row).fixedTeams) {
+        throw fail(
+          'Cannot change the layout after the bracket is drawn',
+          409,
+          'recruit-field-locked',
+        );
+      }
       const [updated] = await tx
         .update(recruit)
         .set({
           ...config,
           closeDate: closeDateOf(config.startMode, config.startDate, row.createDate),
-          ...(layoutChanged ? { teamCount: 1, waitOpen: false, confirmDate: null } : {}),
+          ...(layoutChanged
+            ? {
+                teamCount: initialTeamCount(layoutOf(config)),
+                waitOpen: false,
+                confirmDate: null,
+              }
+            : {}),
         })
         .where(eq(recruit.id, row.id))
         .returning();
+      if (layoutChanged) await tx.delete(recruitMatch).where(eq(recruitMatch.recruitId, row.id));
       const changes = configChanges(current, config);
       if (Object.keys(changes).length > 0) {
         await insertRecruitLogs(tx, [
@@ -652,7 +739,7 @@ export class RecruitService {
 
       const confirms =
         row.confirmDate === null &&
-        fillsFirstTeam(layout, seated(entries), placement.teamNo, lane.lane);
+        confirmsWith(layout, row.teamCount, seated(entries), placement.teamNo, lane.lane);
 
       const seq = row.entrySeq + 1;
       await tx.insert(recruitEntry).values({
@@ -696,6 +783,9 @@ export class RecruitService {
         },
       ];
       if (confirms) logs.push({ recruitId: row.id, eventType: 'CONFIRM', createDate: now });
+      if (confirms && layout.fixedTeams) {
+        logs.push(await this.drawBracket(tx, row.id, layout.fixedTeams, now));
+      }
       if (placement.promoteWaitTo !== null) {
         logs.push({
           recruitId: row.id,
@@ -896,7 +986,7 @@ export class RecruitService {
       detail: r.detail ?? null,
       createDate: r.createDate,
     }));
-    if (isClosedAt(row, now) && !row.endMatchId) {
+    if (isClosedAt(row, now) && !rows.some((r) => r.eventType === 'END')) {
       logs.push({
         type: 'CLOSE',
         actor: null,
@@ -931,6 +1021,7 @@ export class RecruitService {
         JOIN match_participant mp ON mp.player_code = ra.player_code AND mp.is_deleted = false
         JOIN custom_match cm ON cm.id = mp.custom_match_id
         WHERE r.recruit_type = 'CUSTOM'
+          AND COALESCE(r.custom_size, 10) = 10
           AND r.confirm_date IS NOT NULL
           AND r.end_match_id IS NULL
           AND r.close_date > ${lookback}
@@ -940,6 +1031,7 @@ export class RecruitService {
           AND cm.create_date >= COALESCE(r.start_date, r.confirm_date)
           AND cm.create_date < r.close_date
           AND NOT EXISTS (SELECT 1 FROM recruit u WHERE u.end_match_id = cm.id)
+          AND NOT EXISTS (SELECT 1 FROM recruit_match x WHERE x.custom_match_id = cm.id)
         GROUP BY r.id, cm.id, cm.create_date, e.team_no
         HAVING COUNT(DISTINCT e.member_id) >= ${RECRUIT_END_MIN_MEMBERS}
       ) c
@@ -982,6 +1074,254 @@ export class RecruitService {
       }
     }
     return { ended, failed };
+  }
+
+  private async drawBracket(
+    tx: DbOrTx,
+    recruitId: number,
+    teams: number,
+    now: Date,
+  ): Promise<InsertRecruitLog> {
+    const firstRound = drawFirstRound(teams, randomInt);
+    await tx.insert(recruitMatch).values(
+      bracketSlots(teams).map((slot) => {
+        const drawn = firstRound.find((m) => m.key === slot.key);
+        return {
+          recruitId,
+          matchKey: slot.key,
+          teamA: drawn?.teamA ?? null,
+          teamB: drawn?.teamB ?? null,
+        };
+      }),
+    );
+    return {
+      recruitId,
+      eventType: 'BRACKET_DRAW',
+      detail: { matches: firstRound },
+      createDate: now,
+    };
+  }
+
+  private async endBracketIfDone(
+    tx: DbOrTx,
+    row: Recruit,
+    teams: number,
+    stored: RecruitMatch[],
+  ): Promise<InsertRecruitLog | null> {
+    const resolved = resolveBracket(teams, stored.map(toResult));
+    if (!isBracketComplete(resolved)) return null;
+    const lastRound = Math.max(...resolved.map((m) => m.round));
+    const finals = new Set(resolved.filter((m) => m.round === lastRound).map((m) => m.key));
+    const at = Math.max(
+      ...stored.filter((m) => finals.has(m.matchKey)).map((m) => (m.decideDate as Date).getTime()),
+    );
+    if (at >= row.closeDate.getTime()) return null;
+    const [ended] = await tx
+      .select({ id: recruitLog.id })
+      .from(recruitLog)
+      .where(and(eq(recruitLog.recruitId, row.id), eq(recruitLog.eventType, 'END')))
+      .limit(1);
+    if (ended) return null;
+    const endDate = new Date(at);
+    await tx.update(recruit).set({ closeDate: endDate }).where(eq(recruit.id, row.id));
+    return { recruitId: row.id, eventType: 'END', createDate: endDate };
+  }
+
+  /**
+   * @desc 진행자가 대진 칸의 승자를 정하거나 바꾸거나 비운다(winnerTeam null). 다음 칸 결과가 이미 났으면 바꿀 수 없다
+   */
+  async setMatchResult(
+    guildId: string,
+    id: number,
+    matchKey: string,
+    winnerTeam: number | null,
+    actor: RecruitActor,
+    now = new Date(),
+  ): Promise<RecruitDetail> {
+    return db.transaction(async (tx) => {
+      const row = await this.findRecruit(guildId, id, tx, true);
+      if (!actor.isManager && row.createdBy !== actor.memberId) throw forbidden();
+      const teams = layoutOf(row).fixedTeams;
+      if (!teams) throw bracketNotFound();
+      const stored = await this.findMatches(row.id, tx);
+      if (stored.length === 0) throw bracketNotFound();
+      const current = stored.find((m) => m.matchKey === matchKey);
+      if (!current) throw fail('Bracket match not found', 404, 'bracket-match-not-found');
+
+      const resolved = resolveBracket(teams, stored.map(toResult));
+      const slot = resolved.find((m) => m.key === matchKey) as (typeof resolved)[number];
+      if (slot.teamA === null || slot.teamB === null) {
+        throw fail('Both teams are not decided yet', 409, 'bracket-match-not-ready');
+      }
+      if (winnerTeam !== null && winnerTeam !== slot.teamA && winnerTeam !== slot.teamB) {
+        throw invalid('winnerTeam must be one of the two teams');
+      }
+      if (winnerTeam === slot.winnerTeam) return this.getDetail(guildId, id, actor, now, tx);
+      const locked = dependentsOf(teams, matchKey).some(
+        (d) => resolved.find((m) => m.key === d.key)?.winnerTeam !== null,
+      );
+      if (locked) throw fail('Clear the next match first', 409, 'bracket-match-locked');
+
+      const change = {
+        winnerTeam,
+        customMatchId: null,
+        // 진행자가 고친 리플 결과를 다음 잡이 다시 채우지 않게 한다.
+        skipMatchIds: current.customMatchId
+          ? [...current.skipMatchIds, current.customMatchId]
+          : current.skipMatchIds,
+        decidedBy: winnerTeam === null ? null : actor.memberId,
+        decideDate: winnerTeam === null ? null : now,
+      };
+      await tx
+        .update(recruitMatch)
+        .set(change)
+        .where(and(eq(recruitMatch.recruitId, row.id), eq(recruitMatch.matchKey, matchKey)));
+      Object.assign(current, change);
+
+      const logs: InsertRecruitLog[] = [
+        {
+          recruitId: row.id,
+          eventType: 'MATCH_RESULT',
+          actorMemberId: actor.memberId,
+          detail: { matchKey, winnerTeam },
+          createDate: now,
+        },
+      ];
+      const end = await this.endBracketIfDone(tx, row, teams, stored);
+      if (end) logs.push(end);
+      await insertRecruitLogs(tx, logs);
+      return this.getDetail(guildId, id, actor, now, tx);
+    });
+  }
+
+  /**
+   * @desc 20·40명 내전 대진표의 빈 칸을 올라온 리플 결과로 채운다. 잡에서 부른다.
+   */
+  async advanceBrackets(now = new Date()) {
+    const lookback = new Date(now.getTime() - HOUR_MS);
+    const targets = await db
+      .select({ id: recruit.id })
+      .from(recruit)
+      .where(
+        and(
+          eq(recruit.recruitType, 'CUSTOM'),
+          inArray(recruit.customSize, [20, 40]),
+          isNotNull(recruit.confirmDate),
+          gt(recruit.closeDate, lookback),
+          sql`EXISTS (SELECT 1 FROM recruit_match m WHERE m.recruit_id = ${recruit.id} AND m.winner_team IS NULL)`,
+        ),
+      );
+    let decided = 0;
+    let failed = 0;
+    for (const { id } of targets) {
+      try {
+        decided += await db.transaction((tx) => this.advanceBracket(tx, id));
+      } catch (error) {
+        failed += 1;
+        console.error(`[recruitBracket] 모집 ${id} 대진 반영 실패`, error);
+      }
+    }
+    return { decided, failed };
+  }
+
+  private async advanceBracket(tx: DbOrTx, id: number) {
+    const [row] = await tx.select().from(recruit).where(eq(recruit.id, id)).for('update');
+    const teams = row ? layoutOf(row).fixedTeams : null;
+    if (!row || !teams || !row.confirmDate) return 0;
+    const stored = await this.findMatches(row.id, tx);
+    const replays = await this.findBracketReplays(tx, row);
+
+    const used = new Set<string>();
+    const logs: InsertRecruitLog[] = [];
+    // 앞 칸 결과가 나야 뒤 칸 팀이 정해지므로, 칸이 하나 채워질 때마다 처음 리플부터 다시 본다.
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      const resolved = resolveBracket(teams, stored.map(toResult));
+      for (const replay of replays) {
+        if (used.has(replay.matchId)) continue;
+        const hit = matchReplay(resolved, replay.sides, (key) =>
+          stored.some((m) => m.matchKey === key && m.skipMatchIds.includes(replay.matchId)),
+        );
+        if (!hit) continue;
+        const slot = stored.find((m) => m.matchKey === hit.key) as RecruitMatch;
+        const change = {
+          winnerTeam: hit.winnerTeam,
+          customMatchId: replay.matchId,
+          decidedBy: null,
+          decideDate: replay.matchDate,
+        };
+        await tx
+          .update(recruitMatch)
+          .set(change)
+          .where(and(eq(recruitMatch.recruitId, row.id), eq(recruitMatch.matchKey, hit.key)));
+        Object.assign(slot, change);
+        logs.push({
+          recruitId: row.id,
+          eventType: 'MATCH_RESULT',
+          detail: { matchKey: hit.key, winnerTeam: hit.winnerTeam, customMatchId: replay.matchId },
+          createDate: replay.matchDate,
+        });
+        used.add(replay.matchId);
+        progressed = true;
+        break;
+      }
+    }
+    if (logs.length === 0) return 0;
+    const end = await this.endBracketIfDone(tx, row, teams, stored);
+    if (end) logs.push(end);
+    await insertRecruitLogs(tx, logs);
+    return logs.filter((l) => l.eventType === 'MATCH_RESULT').length;
+  }
+
+  private async findBracketReplays(tx: DbOrTx, row: Recruit) {
+    // 시각 모집은 시작 뒤에도 정원이 차 추첨될 수 있다. 추첨 전에 한 경기는 대진 경기가 아니다.
+    const from = new Date(
+      Math.max(row.startDate?.getTime() ?? 0, (row.confirmDate as Date).getTime()),
+    );
+    // 스키마상 create_date는 TZ 없는 timestamp라 Date를 넘기면 로컬 시각으로 비교될 수 있다. ISO(UTC)로 넘긴다.
+    const { rows } = await tx.execute<{
+      match_id: string;
+      match_date: Date;
+      team_no: number;
+      win: boolean;
+      members: number;
+    }>(sql`
+      SELECT cm.id AS match_id, cm.create_date::timestamptz AS match_date, e.team_no,
+             mp.game_result = ${WIN_RESULT} AS win, COUNT(DISTINCT e.member_id)::int AS members
+      FROM recruit_entry e
+      JOIN riot_link rl ON rl.discord_member_id = e.member_id
+      JOIN riot_puuid_map pm ON pm.api_puuid = rl.api_puuid
+      JOIN riot_account ra ON ra.puuid = pm.puuid AND ra.is_deleted = false
+      JOIN match_participant mp ON mp.player_code = ra.player_code AND mp.is_deleted = false
+      JOIN custom_match cm ON cm.id = mp.custom_match_id
+      WHERE e.recruit_id = ${row.id}
+        AND e.cancel_date IS NULL
+        AND e.team_no IS NOT NULL
+        AND cm.guild_id = ${row.guildId}
+        AND cm.game_type = '1'
+        AND cm.is_deleted = false
+        AND cm.create_date >= ${from.toISOString()}
+        AND cm.create_date < ${row.closeDate.toISOString()}
+        AND NOT EXISTS (SELECT 1 FROM recruit u WHERE u.end_match_id = cm.id)
+        AND NOT EXISTS (SELECT 1 FROM recruit_match x WHERE x.custom_match_id = cm.id)
+      GROUP BY cm.id, cm.create_date, e.team_no, mp.game_result
+      ORDER BY match_date, match_id
+    `);
+    const replays: { matchId: string; matchDate: Date; sides: ReplaySides }[] = [];
+    rows.forEach((r) => {
+      let replay = replays.find((x) => x.matchId === r.match_id);
+      if (!replay) {
+        replay = {
+          matchId: r.match_id,
+          matchDate: new Date(r.match_date),
+          sides: { winner: new Map(), loser: new Map() },
+        };
+        replays.push(replay);
+      }
+      (r.win ? replay.sides.winner : replay.sides.loser).set(r.team_no, r.members);
+    });
+    return replays;
   }
 }
 

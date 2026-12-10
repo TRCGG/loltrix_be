@@ -12,7 +12,7 @@ import {
   RecruitUpdateInput,
 } from '../types/recruit.js';
 
-type Params = { guildId: string; recruitId?: string; scheduleId?: string };
+type Params = { guildId: string; recruitId?: string; scheduleId?: string; matchKey?: string };
 
 const paramsOf = (req: AuthRequest) => req.params as unknown as Params;
 // rejectBot·verifyAuth를 지난 요청이라 세션 멤버가 있다.
@@ -155,6 +155,24 @@ export const changeRecruitLane = wrap(async (req, res) => {
     await actorOf(req, guildId),
   );
   return ok(res, 200, 'Lane changed successfully', data);
+});
+
+/**
+ * @desc 대진표 한 칸의 결과 입력·수정·비우기
+ * @route PUT /api/recruits/:guildId/:recruitId/bracket/:matchKey
+ * @access 만든 사람, 운영진
+ */
+export const setRecruitMatchResult = wrap(async (req, res) => {
+  const { guildId, recruitId, matchKey } = paramsOf(req);
+  const { winnerTeam } = req.body as { winnerTeam: number | null };
+  const data = await recruitService.setMatchResult(
+    guildId,
+    Number(recruitId),
+    matchKey as string,
+    winnerTeam,
+    await actorOf(req, guildId),
+  );
+  return ok(res, 200, 'Match result updated successfully', data);
 });
 
 /**

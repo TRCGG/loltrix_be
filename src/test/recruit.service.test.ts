@@ -18,6 +18,18 @@ describe('resolveConfig', () => {
     expect(resolveConfig(custom, custom)).toMatchObject({ positionMode: 'LANE', aramSize: null });
   });
 
+  test('20·40명 내전은 판수를 받지 않고, 인원을 생략하면 10명이다', () => {
+    const { series: _series, ...noSeries } = custom;
+    const bracket = { ...noSeries, customSize: 20 };
+    expect(resolveConfig(bracket, bracket)).toMatchObject({ customSize: 20, series: null });
+    expect(() =>
+      resolveConfig({ ...custom, customSize: 40 }, { ...custom, customSize: 40 }),
+    ).toThrow('series is not allowed');
+    expect(resolveConfig(custom, custom).customSize).toBe(10);
+    expect(() => resolveConfig(noSeries, noSeries)).toThrow('series is required');
+    expect(resolveConfig({ ...custom, customSize: 20 }, { customSize: 20 }).series).toBeNull();
+  });
+
   test('종류에 안 맞는 필드를 직접 보내면 400', () => {
     const flex = { ...base, recruitType: 'FLEX' as const, positionMode: 'LANE' as const };
     expect(() => resolveConfig(flex, flex)).toThrow('positionMode is not allowed');

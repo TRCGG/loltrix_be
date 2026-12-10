@@ -16,6 +16,7 @@ const apply = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const cancel = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const changeLane = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const listLogs = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const setMatchResult = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleCreate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleList = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const getActiveRolesByGuild =
@@ -26,7 +27,7 @@ const isDiscordGuildMemberNow = jest.fn<(...args: unknown[]) => Promise<boolean>
 const isDiscordGuildManagerNow = jest.fn<(...args: unknown[]) => Promise<boolean>>();
 
 jest.unstable_mockModule('../services/recruit.service.js', () => ({
-  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs },
+  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs, setMatchResult },
 }));
 jest.unstable_mockModule('../services/recruitSchedule.service.js', () => ({
   recruitScheduleService: { list: scheduleList, create: scheduleCreate },
@@ -88,6 +89,7 @@ beforeEach(() => {
     cancel,
     changeLane,
     listLogs,
+    setMatchResult,
     scheduleCreate,
     scheduleList,
   ].forEach((fn) => fn.mockReset().mockResolvedValue({}));
@@ -221,6 +223,40 @@ describe('입력 검증', () => {
       403,
       'guild-member-required',
     ]);
+  });
+
+  test('인원은 10·20·40명만 받는다', async () => {
+    const body = {
+      title: '대진',
+      recruitType: 'CUSTOM',
+      positionMode: 'FREE',
+      banPick: 'NORMAL',
+      startMode: 'MOBASI',
+    };
+    expect((await send('POST', `/recruits/${encoded}`, { ...body, customSize: 30 })).status).toBe(
+      400,
+    );
+    expect((await send('POST', `/recruits/${encoded}`, { ...body, customSize: 40 })).status).toBe(
+      201,
+    );
+    expect(create).toHaveBeenCalledWith(
+      GUILD,
+      { ...body, customSize: 40 },
+      { memberId: '222', isManager: false },
+    );
+  });
+
+  test('대진 결과는 승자 팀 번호나 null, 칸 이름은 대문자·숫자·하이픈', async () => {
+    const path = `/recruits/${encoded}/7/bracket`;
+    expect((await send('PUT', `${path}/R1-1`, {})).status).toBe(400);
+    expect((await send('PUT', `${path}/R1-1`, { winnerTeam: 0 })).status).toBe(400);
+    expect((await send('PUT', `${path}/r1;drop`, { winnerTeam: 1 })).status).toBe(400);
+    expect(setMatchResult).not.toHaveBeenCalled();
+    expect((await send('PUT', `${path}/WIN-A`, { winnerTeam: null })).status).toBe(200);
+    expect(setMatchResult).toHaveBeenCalledWith(GUILD, 7, 'WIN-A', null, {
+      memberId: '222',
+      isManager: false,
+    });
   });
 
   test('제목은 30자까지', async () => {
