@@ -23,9 +23,10 @@ export interface RecruitLayoutSource {
 
 export interface RecruitLayout {
   byLane: boolean;
+  /** 팀 하나의 정원. 대기 칸의 정원이기도 하다. */
   capacity: number;
   hasWait: boolean;
-  maxTeams: number;
+  teamCount: number;
 }
 
 export const layoutOf = (r: RecruitLayoutSource): RecruitLayout => {
@@ -34,11 +35,11 @@ export const layoutOf = (r: RecruitLayoutSource): RecruitLayout => {
       byLane: r.positionMode === 'LANE',
       capacity: CUSTOM_TEAM_SIZE,
       hasWait: true,
-      maxTeams: (r.customSize ?? CUSTOM_TEAM_SIZE) / CUSTOM_TEAM_SIZE,
+      teamCount: (r.customSize ?? CUSTOM_TEAM_SIZE) / CUSTOM_TEAM_SIZE,
     };
   }
-  if (r.recruitType === 'FLEX') return { byLane: false, capacity: 5, hasWait: false, maxTeams: 1 };
-  return { byLane: false, capacity: r.aramSize ?? 5, hasWait: false, maxTeams: 1 };
+  if (r.recruitType === 'FLEX') return { byLane: false, capacity: 5, hasWait: false, teamCount: 1 };
+  return { byLane: false, capacity: r.aramSize ?? 5, hasWait: false, teamCount: 1 };
 };
 
 export interface SeatedEntry {
@@ -65,44 +66,33 @@ export const isVacant = (
 export const isFull = (layout: RecruitLayout, entries: SeatedEntry[], teamNo: number | null) =>
   inSeat(entries, teamNo).length >= layout.capacity;
 
-export const fillsFirstTeam = (
-  layout: RecruitLayout,
-  entries: SeatedEntry[],
-  teamNo: number | null,
-  lane: string | null,
-) => teamNo === 1 && isFull(layout, [...entries, { id: 0, teamNo, lane, seq: 0 }], 1);
+const teamNosOf = (layout: RecruitLayout) =>
+  Array.from({ length: layout.teamCount }, (_, i) => i + 1);
+
+export const isAllFull = (layout: RecruitLayout, entries: SeatedEntry[]) =>
+  teamNosOf(layout).every((teamNo) => isFull(layout, entries, teamNo));
+
+const findVacantTeam = (layout: RecruitLayout, entries: SeatedEntry[], lane: string | null) =>
+  teamNosOf(layout).find((teamNo) => isVacant(layout, entries, teamNo, lane)) ?? null;
 
 export const opensWait = (layout: RecruitLayout, entries: SeatedEntry[], lane: string | null) =>
-  layout.hasWait && !isVacant(layout, entries, 1, lane);
+  layout.hasWait && findVacantTeam(layout, entries, lane) === null;
 
 export type PlacementError = 'recruit-full' | 'recruit-lane-full';
 
-export type Placement =
-  | { ok: true; teamNo: number | null; waitOpen: boolean; promoteWaitTo: number | null }
-  | { ok: false; error: PlacementError };
+export type Placement = { ok: true; teamNo: number | null } | { ok: false; error: PlacementError };
 
-/** 확정된 팀끼리는 사람을 옮기지 않으므로 기존 자리는 건드리지 않는다. */
+/** 낮은 번호 팀부터 채운다. 이미 앉은 사람의 팀은 옮기지 않는다. */
 export const placeEntry = (
   layout: RecruitLayout,
-  state: { teamCount: number; waitOpen: boolean },
   entries: SeatedEntry[],
   lane: string | null,
 ): Placement => {
-  for (let teamNo = 1; teamNo <= state.teamCount; teamNo += 1) {
-    if (isVacant(layout, entries, teamNo, lane)) {
-      const after = [...entries, { id: 0, teamNo, lane, seq: 0 }];
-      const waitOpen = state.waitOpen || opensWait(layout, after, lane);
-      return { ok: true, teamNo, waitOpen, promoteWaitTo: null };
-    }
-  }
-  if (!layout.hasWait) return { ok: false, error: 'recruit-full' };
-  if (isFull(layout, entries, null)) return { ok: false, error: 'recruit-full' };
+  const teamNo = findVacantTeam(layout, entries, lane);
+  if (teamNo !== null) return { ok: true, teamNo };
+  if (!layout.hasWait || isFull(layout, entries, null)) return { ok: false, error: 'recruit-full' };
   if (!isVacant(layout, entries, null, lane)) return { ok: false, error: 'recruit-lane-full' };
-
-  const after = [...entries, { id: 0, teamNo: null, lane, seq: 0 }];
-  const canAddTeam = state.teamCount < layout.maxTeams;
-  const promoteWaitTo = canAddTeam && isFull(layout, after, null) ? state.teamCount + 1 : null;
-  return { ok: true, teamNo: null, waitOpen: true, promoteWaitTo };
+  return { ok: true, teamNo: null };
 };
 
 export const pickPromotion = (
@@ -122,35 +112,25 @@ export type LaneChangePlan =
   | { ok: false; error: 'recruit-lane-full' };
 
 /**
- * 지금 있는 칸 안에서만 라인을 바꾼다(확정된 팀끼리는 옮기지 않는다).
+ * 팀에서는 같은 팀의 빈자리를 먼저 보고, 없으면 다른 팀의 빈자리로 간다. 팀에서 대기로는 내려가지 않는다.
  * 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올린다. 그대로 두면 나중에 온 새 신청이 그 자리를 먼저 차지한다.
  */
 export const planLaneChange = (
   layout: RecruitLayout,
-  teamCount: number,
   entries: SeatedEntry[],
   entry: SeatedEntry,
   lane: string | null,
 ): LaneChangePlan => {
   const others = entries.filter((e) => e.id !== entry.id);
+  const keepsSeat = entry.teamNo !== null && isVacant(layout, others, entry.teamNo, lane);
+  const teamNo = keepsSeat ? entry.teamNo : findVacantTeam(layout, others, lane);
 
-  if (entry.teamNo === null) {
-    for (let teamNo = 1; teamNo <= teamCount; teamNo += 1) {
-      if (isVacant(layout, others, teamNo, lane)) return { ok: true, teamNo, promote: null };
-    }
-    return isVacant(layout, others, null, lane)
+  if (teamNo === null) {
+    return entry.teamNo === null && isVacant(layout, others, null, lane)
       ? { ok: true, teamNo: null, promote: null }
       : { ok: false, error: 'recruit-lane-full' };
   }
-
-  if (!isVacant(layout, others, entry.teamNo, lane))
-    return { ok: false, error: 'recruit-lane-full' };
-  const after = [...others, { ...entry, lane }];
-  return {
-    ok: true,
-    teamNo: entry.teamNo,
-    promote: pickPromotion(layout, after, { teamNo: entry.teamNo, lane: entry.lane }),
-  };
+  return { ok: true, teamNo, promote: pickPromotion(layout, others, entry) };
 };
 
 export type LaneError = 'lane-required' | 'lane-not-allowed' | 'lane-invalid';

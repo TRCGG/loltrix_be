@@ -1233,7 +1233,6 @@ export const recruit = pgTable(
     minGames: smallint('min_games').notNull().default(0),
     prizeGiver: varchar('prize_giver', { length: 20 }),
     prizeItem: varchar('prize_item', { length: 30 }),
-    teamCount: smallint('team_count').notNull().default(1),
     waitOpen: boolean('wait_open').notNull().default(false),
     entrySeq: integer('entry_seq').notNull().default(0),
     confirmDate: timestamp('confirm_date', { withTimezone: true }),

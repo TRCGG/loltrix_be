@@ -212,7 +212,6 @@ export const RECRUIT_LOG_TYPES = [
   'CANCEL',
   'LANE_CHANGE',
   'PROMOTE',
-  'TEAM_CONFIRM',
   'CONFIRM',
   'REOPEN',
   'END',

@@ -26,10 +26,9 @@ CREATE TABLE IF NOT EXISTS recruit_schedule (
 
 CREATE INDEX IF NOT EXISTS idx_recruit_schedule_guild ON recruit_schedule (guild_id) WHERE is_deleted = FALSE;
 
--- team_count·wait_open은 한 번 늘거나 열리면 되돌리지 않는다. 팀원이 모두 취소해도 그 팀 번호는 남고,
--- 대기 칸은 1팀의 한 라인(라인이 없으면 10명)이 처음 찰 때 열리고, 빈자리가 생겨도 열린 채로 둔다.
--- confirm_date는 1팀이 마지막으로 다 찬 시각이다. 빈자리가 생기면 상태는 모집으로 돌아가지만 값은 남겨, 확정된 적이 있는지 리플 종료에서 쓴다.
--- custom_size는 내전 인원(10·20·40)이다. 10명씩 팀을 채우고, 정원이 다 찬 뒤의 대기는 대타용이라 새 팀이 되지 않는다.
+-- wait_open은 한 라인(라인이 없으면 정원)이 처음 찰 때 열리고, 빈자리가 생겨도 열린 채로 둔다.
+-- confirm_date는 정원이 다 찬 시각이다. 올라올 대기자 없이 빈자리가 생기면 다시 NULL이 된다.
+-- custom_size는 내전 인원(10·20·40)이다. 처음부터 그만큼 자리를 열고 낮은 번호 팀부터 채운다.
 -- end_match_id는 모집을 종료시킨 리플(custom_match)이다. 리플로 종료하면 close_date를 그 리플이 올라온 시각으로 당긴다.
 CREATE TABLE IF NOT EXISTS recruit (
   id              SERIAL        PRIMARY KEY,
@@ -50,7 +49,6 @@ CREATE TABLE IF NOT EXISTS recruit (
   min_games       SMALLINT      NOT NULL DEFAULT 0,
   prize_giver     VARCHAR(20),
   prize_item      VARCHAR(30),
-  team_count      SMALLINT      NOT NULL DEFAULT 1,
   wait_open       BOOLEAN       NOT NULL DEFAULT FALSE,
   entry_seq       INTEGER       NOT NULL DEFAULT 0,
   confirm_date    TIMESTAMPTZ,
@@ -83,7 +81,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_recruit_entry_active_member
 CREATE INDEX IF NOT EXISTS idx_recruit_entry_active_member
   ON recruit_entry (member_id) WHERE cancel_date IS NULL;
 
--- 모집 참가 로그. actor_member_id가 NULL이면 서버가 한 일(대기 승격·팀 확정·모집 확정·확정 풀림·종료·정기 내전 게시)이다.
+-- 모집 참가 로그. actor_member_id가 NULL이면 서버가 한 일(대기 승격·모집 확정·확정 풀림·종료·정기 내전 게시)이다.
 -- 마감은 close_date로 정해지므로 저장하지 않고 조회할 때 붙인다.
 CREATE TABLE IF NOT EXISTS recruit_log (
   id                SERIAL        PRIMARY KEY,
