@@ -54,6 +54,51 @@ describe('실수 반올림 경계 (gmok_mmr과 같은 값)', () => {
   });
 });
 
+describe('포지션 리포트 분류·레이더', () => {
+  type Rows = Parameters<typeof buildPositionReports>[0];
+  const playerRows = (code: string, games: number, value: (game: number) => object) =>
+    Array.from({ length: games }, (_, game) => ({
+      player_code: code,
+      position: 'TOP',
+      ...Object.fromEntries(REPORT_METRICS.map((metric) => [metric, 0])),
+      ...value(game),
+    })) as unknown as Rows;
+  const others = [1, 2, 3, 4].flatMap((n) => playerRows(`P${n}`, 20, () => ({ kda: n })));
+
+  test('최근 20경기는 마지막 20판만 평균하고, 비교군은 전체 경기 평균을 쓴다', () => {
+    const rows = [...others, ...playerRows('T', 25, (game) => ({ kda: game < 5 ? 0 : 4 }))];
+    const radar = buildPositionReports(rows).get('T')?.TOP.radar_chart as {
+      metric_keys: string[];
+      versions: Record<string, { game_count: number; values: number[] }>;
+    };
+    const axis = radar.metric_keys.indexOf('kda');
+    expect(radar.versions.all_games.game_count).toBe(25);
+    expect(radar.versions.all_games.values[axis]).toBe(80);
+    expect(radar.versions.recent_20.game_count).toBe(20);
+    expect(radar.versions.recent_20.values[axis]).toBe(100);
+  });
+
+  test('핵심 지표가 없으면 missing_metrics로 판정을 보류한다', () => {
+    const rows = [...others, ...playerRows('T', 20, () => ({ exp_per_min: Number.NaN }))];
+    expect(buildPositionReports(rows).get('T')?.TOP).toMatchObject({
+      base_style: '분류 준비 상태',
+      base_styles: [],
+      classification_status: 'preparing',
+      classification_reason: 'missing_metrics',
+    });
+  });
+
+  test('새 스타일에만 쓰는 지표가 없으면 그 규칙만 빠지고 레이더는 그대로 나온다', () => {
+    const rows = [
+      ...others,
+      ...playerRows('T', 20, () => ({ kda: 9, damage_taken_per_death: Number.NaN })),
+    ];
+    const report = buildPositionReports(rows).get('T')?.TOP;
+    expect(report?.position_styles).toEqual(['사이드 운영형 탑', '한타 개입형 탑']);
+    expect(report?.radar_chart).not.toBeNull();
+  });
+});
+
 describe('결과 upsert 분할', () => {
   test('한 문장의 바인드 파라미터 상한(65535)을 넘지 않게 나눈다', () => {
     const parts = chunk(
