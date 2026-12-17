@@ -1,7 +1,5 @@
 import {
   HOUR_MS,
-  RECRUIT_BRACKET_MIN_MEMBERS,
-  RECRUIT_BRACKET_TEAM_SIZE,
   RECRUIT_ANY_LANE,
   RECRUIT_CLOSE_AFTER_MS,
   RECRUIT_DAYS,
@@ -16,6 +14,7 @@ import {
 const DAY_MS = 24 * HOUR_MS;
 const KST_OFFSET_MS = 9 * HOUR_MS;
 const LANE_CAPACITY = 2;
+const CUSTOM_TEAM_SIZE = 10;
 
 export interface RecruitLayoutSource {
   recruitType: string;
@@ -27,32 +26,22 @@ export interface RecruitLayoutSource {
 export interface RecruitLayout {
   byLane: boolean;
   capacity: number;
-  laneCapacity: number;
   hasWait: boolean;
-  /** 대진표 내전의 팀 수. 처음부터 이 수만큼 팀을 두고 대기 칸은 없다. */
-  fixedTeams: number | null;
+  maxTeams: number;
 }
 
 export const layoutOf = (r: RecruitLayoutSource): RecruitLayout => {
-  const byLane = r.recruitType === 'CUSTOM' && r.positionMode === 'LANE';
   if (r.recruitType === 'CUSTOM') {
-    const size = r.customSize ?? 10;
-    if (size === 10) {
-      return { byLane, capacity: 10, laneCapacity: LANE_CAPACITY, hasWait: true, fixedTeams: null };
-    }
     return {
-      byLane,
-      capacity: RECRUIT_BRACKET_TEAM_SIZE,
-      laneCapacity: 1,
-      hasWait: false,
-      fixedTeams: size / RECRUIT_BRACKET_TEAM_SIZE,
+      byLane: r.positionMode === 'LANE',
+      capacity: CUSTOM_TEAM_SIZE,
+      hasWait: true,
+      maxTeams: (r.customSize ?? CUSTOM_TEAM_SIZE) / CUSTOM_TEAM_SIZE,
     };
   }
-  const capacity = r.recruitType === 'FLEX' ? 5 : (r.aramSize ?? 5);
-  return { byLane, capacity, laneCapacity: LANE_CAPACITY, hasWait: false, fixedTeams: null };
+  if (r.recruitType === 'FLEX') return { byLane: false, capacity: 5, hasWait: false, maxTeams: 1 };
+  return { byLane: false, capacity: r.aramSize ?? 5, hasWait: false, maxTeams: 1 };
 };
-
-export const initialTeamCount = (layout: RecruitLayout) => layout.fixedTeams ?? 1;
 
 export interface SeatedEntry {
   id: number;
@@ -71,27 +60,19 @@ export const isVacant = (
   lane: string | null,
 ): boolean => {
   const seated = inSeat(entries, teamNo);
-  if (layout.byLane) return seated.filter((e) => e.lane === lane).length < layout.laneCapacity;
+  if (layout.byLane) return seated.filter((e) => e.lane === lane).length < LANE_CAPACITY;
   return seated.length < layout.capacity;
 };
 
 export const isFull = (layout: RecruitLayout, entries: SeatedEntry[], teamNo: number | null) =>
   inSeat(entries, teamNo).length >= layout.capacity;
 
-const teamNos = (teamCount: number) => Array.from({ length: teamCount }, (_, i) => i + 1);
-
-export const confirmsWith = (
+export const fillsFirstTeam = (
   layout: RecruitLayout,
-  teamCount: number,
   entries: SeatedEntry[],
   teamNo: number | null,
   lane: string | null,
-) => {
-  if (teamNo === null) return false;
-  const after = [...entries, { id: 0, teamNo, lane, seq: 0 }];
-  if (layout.fixedTeams) return teamNos(teamCount).every((t) => isFull(layout, after, t));
-  return teamNo === 1 && isFull(layout, after, 1);
-};
+) => teamNo === 1 && isFull(layout, [...entries, { id: 0, teamNo, lane, seq: 0 }], 1);
 
 export type PlacementError = 'recruit-full' | 'recruit-wait-not-open' | 'recruit-lane-full';
 
@@ -113,15 +94,14 @@ export const placeEntry = (
       return { ok: true, teamNo, waitOpen, promoteWaitTo: null };
     }
   }
-  if (!layout.hasWait) {
-    const allFull = teamNos(state.teamCount).every((t) => isFull(layout, entries, t));
-    return { ok: false, error: layout.byLane && !allFull ? 'recruit-lane-full' : 'recruit-full' };
-  }
+  if (!layout.hasWait) return { ok: false, error: 'recruit-full' };
   if (!state.waitOpen) return { ok: false, error: 'recruit-wait-not-open' };
+  if (isFull(layout, entries, null)) return { ok: false, error: 'recruit-full' };
   if (!isVacant(layout, entries, null, lane)) return { ok: false, error: 'recruit-lane-full' };
 
   const after = [...entries, { id: 0, teamNo: null, lane, seq: 0 }];
-  const promoteWaitTo = isFull(layout, after, null) ? state.teamCount + 1 : null;
+  const canAddTeam = state.teamCount < layout.maxTeams;
+  const promoteWaitTo = canAddTeam && isFull(layout, after, null) ? state.teamCount + 1 : null;
   return { ok: true, teamNo: null, waitOpen: true, promoteWaitTo };
 };
 
@@ -172,138 +152,6 @@ export const planLaneChange = (
     teamNo: entry.teamNo,
     promote: pickPromotion(layout, after, { teamNo: entry.teamNo, lane: entry.lane }),
   };
-};
-
-export interface BracketSource {
-  key: string;
-  take: 'WIN' | 'LOSE';
-}
-
-export interface BracketSlot {
-  key: string;
-  round: number;
-  room: number | null;
-  from: [BracketSource, BracketSource] | null;
-}
-
-const firstRound = (rooms: number): BracketSlot[] =>
-  teamNos(rooms).map((room) => ({ key: `R1-${room}`, round: 1, room, from: null }));
-
-const nextMatch = (
-  key: string,
-  round: number,
-  a: string,
-  b: string,
-  take: BracketSource['take'],
-): BracketSlot => ({
-  key,
-  round,
-  room: null,
-  from: [
-    { key: a, take },
-    { key: b, take },
-  ],
-});
-
-/** 앞 칸이 뒤 칸보다 먼저 오도록 적는다(resolveBracket이 이 순서로 채운다). */
-const BRACKETS: Record<number, BracketSlot[]> = {
-  4: [
-    ...firstRound(2),
-    nextMatch('WIN', 2, 'R1-1', 'R1-2', 'WIN'),
-    nextMatch('LOSE', 2, 'R1-1', 'R1-2', 'LOSE'),
-  ],
-  8: [
-    ...firstRound(4),
-    nextMatch('WIN-A', 2, 'R1-1', 'R1-2', 'WIN'),
-    nextMatch('WIN-B', 2, 'R1-3', 'R1-4', 'WIN'),
-    nextMatch('LOSE-A', 2, 'R1-1', 'R1-2', 'LOSE'),
-    nextMatch('LOSE-B', 2, 'R1-3', 'R1-4', 'LOSE'),
-    nextMatch('WIN-WIN', 3, 'WIN-A', 'WIN-B', 'WIN'),
-    nextMatch('WIN-LOSE', 3, 'WIN-A', 'WIN-B', 'LOSE'),
-    nextMatch('LOSE-WIN', 3, 'LOSE-A', 'LOSE-B', 'WIN'),
-  ],
-};
-
-export const bracketSlots = (teams: number): BracketSlot[] => BRACKETS[teams] ?? [];
-
-export const drawFirstRound = (teams: number, randomInt: (max: number) => number) => {
-  const order = teamNos(teams);
-  for (let i = order.length - 1; i > 0; i -= 1) {
-    const j = randomInt(i + 1);
-    [order[i], order[j]] = [order[j], order[i]];
-  }
-  return teamNos(teams / 2).map((room) => ({
-    key: `R1-${room}`,
-    teamA: order[room * 2 - 2],
-    teamB: order[room * 2 - 1],
-  }));
-};
-
-export interface BracketResult {
-  key: string;
-  teamA: number | null;
-  teamB: number | null;
-  winnerTeam: number | null;
-}
-
-export type ResolvedMatch = BracketSlot & Omit<BracketResult, 'key'>;
-
-/** 저장된 승자가 지금 두 팀이 아니면 결과 없음으로 본다. */
-export const resolveBracket = (teams: number, stored: BracketResult[]): ResolvedMatch[] => {
-  const byKey = new Map(stored.map((s) => [s.key, s]));
-  const resolved = new Map<string, ResolvedMatch>();
-  const pick = ({ key, take }: BracketSource) => {
-    const m = resolved.get(key);
-    if (!m || m.winnerTeam === null) return null;
-    if (take === 'WIN') return m.winnerTeam;
-    return m.winnerTeam === m.teamA ? m.teamB : m.teamA;
-  };
-  bracketSlots(teams).forEach((slot) => {
-    const s = byKey.get(slot.key);
-    const teamA = slot.from ? pick(slot.from[0]) : (s?.teamA ?? null);
-    const teamB = slot.from ? pick(slot.from[1]) : (s?.teamB ?? null);
-    const winner = s?.winnerTeam ?? null;
-    const valid =
-      winner !== null && teamA !== null && teamB !== null && [teamA, teamB].includes(winner);
-    resolved.set(slot.key, { ...slot, teamA, teamB, winnerTeam: valid ? winner : null });
-  });
-  return [...resolved.values()];
-};
-
-export const dependentsOf = (teams: number, key: string) =>
-  bracketSlots(teams).filter((s) => s.from?.some((f) => f.key === key));
-
-export const isBracketComplete = (resolved: ResolvedMatch[]) => {
-  const last = Math.max(...resolved.map((m) => m.round));
-  return (
-    resolved.length > 0 &&
-    resolved.filter((m) => m.round === last).every((m) => m.winnerTeam !== null)
-  );
-};
-
-/** 리플 진영별 팀 인원(팀 번호 → 그 진영에 든 사람 수). */
-export interface ReplaySides {
-  winner: Map<number, number>;
-  loser: Map<number, number>;
-}
-
-export const matchReplay = (
-  resolved: ResolvedMatch[],
-  sides: ReplaySides,
-  isSkipped: (key: string) => boolean,
-): { key: string; winnerTeam: number } | null => {
-  const enough = (side: Map<number, number>, team: number) =>
-    (side.get(team) ?? 0) >= RECRUIT_BRACKET_MIN_MEMBERS;
-  for (const m of resolved) {
-    if (m.winnerTeam !== null || m.teamA === null || m.teamB === null || isSkipped(m.key)) continue;
-    if (enough(sides.winner, m.teamA) && enough(sides.loser, m.teamB)) {
-      return { key: m.key, winnerTeam: m.teamA };
-    }
-    if (enough(sides.winner, m.teamB) && enough(sides.loser, m.teamA)) {
-      return { key: m.key, winnerTeam: m.teamB };
-    }
-  }
-  return null;
 };
 
 export type LaneError = 'lane-required' | 'lane-not-allowed' | 'lane-invalid';

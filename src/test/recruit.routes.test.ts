@@ -16,7 +16,6 @@ const apply = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const cancel = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const changeLane = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const listLogs = jest.fn<(...args: unknown[]) => Promise<unknown>>();
-const setMatchResult = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleCreate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleList = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const getActiveRolesByGuild =
@@ -27,7 +26,7 @@ const isDiscordGuildMemberNow = jest.fn<(...args: unknown[]) => Promise<boolean>
 const isDiscordGuildManagerNow = jest.fn<(...args: unknown[]) => Promise<boolean>>();
 
 jest.unstable_mockModule('../services/recruit.service.js', () => ({
-  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs, setMatchResult },
+  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs },
 }));
 jest.unstable_mockModule('../services/recruitSchedule.service.js', () => ({
   recruitScheduleService: { list: scheduleList, create: scheduleCreate },
@@ -89,7 +88,6 @@ beforeEach(() => {
     cancel,
     changeLane,
     listLogs,
-    setMatchResult,
     scheduleCreate,
     scheduleList,
   ].forEach((fn) => fn.mockReset().mockResolvedValue({}));
@@ -225,38 +223,22 @@ describe('입력 검증', () => {
     ]);
   });
 
-  test('인원은 10·20·40명만 받는다', async () => {
+  test('내전 인원은 10·20·40명, 판수는 단판도 받는다', async () => {
     const body = {
-      title: '대진',
+      title: '내전',
       recruitType: 'CUSTOM',
       positionMode: 'FREE',
+      series: 'ONE',
       banPick: 'NORMAL',
       startMode: 'MOBASI',
     };
     expect((await send('POST', `/recruits/${encoded}`, { ...body, customSize: 30 })).status).toBe(
       400,
     );
+    expect(create).not.toHaveBeenCalled();
     expect((await send('POST', `/recruits/${encoded}`, { ...body, customSize: 40 })).status).toBe(
       201,
     );
-    expect(create).toHaveBeenCalledWith(
-      GUILD,
-      { ...body, customSize: 40 },
-      { memberId: '222', isManager: false },
-    );
-  });
-
-  test('대진 결과는 승자 팀 번호나 null, 칸 이름은 대문자·숫자·하이픈', async () => {
-    const path = `/recruits/${encoded}/7/bracket`;
-    expect((await send('PUT', `${path}/R1-1`, {})).status).toBe(400);
-    expect((await send('PUT', `${path}/R1-1`, { winnerTeam: 0 })).status).toBe(400);
-    expect((await send('PUT', `${path}/r1;drop`, { winnerTeam: 1 })).status).toBe(400);
-    expect(setMatchResult).not.toHaveBeenCalled();
-    expect((await send('PUT', `${path}/WIN-A`, { winnerTeam: null })).status).toBe(200);
-    expect(setMatchResult).toHaveBeenCalledWith(GUILD, 7, 'WIN-A', null, {
-      memberId: '222',
-      isManager: false,
-    });
   });
 
   test('제목은 30자까지', async () => {
@@ -291,6 +273,15 @@ describe('정기 내전', () => {
     const res = await send('POST', `/recruit-schedules/${encoded}`, body);
     expect(res.status).toBe(201);
     expect(scheduleCreate).toHaveBeenCalledWith(GUILD, body, '222');
+  });
+
+  test('정기 내전도 인원을 고르고, 10·20·40명이 아니면 400', async () => {
+    getActiveRolesByGuild.mockResolvedValue([manager]);
+    isDiscordGuildManagerNow.mockResolvedValue(true);
+    const path = `/recruit-schedules/${encoded}`;
+    expect((await send('POST', path, { ...body, customSize: 15 })).status).toBe(400);
+    expect((await send('POST', path, { ...body, customSize: 20 })).status).toBe(201);
+    expect(scheduleCreate).toHaveBeenCalledWith(GUILD, { ...body, customSize: 20 }, '222');
   });
 
   test('요일 중복·잘못된 시각은 400', async () => {

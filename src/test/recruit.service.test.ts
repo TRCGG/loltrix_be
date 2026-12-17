@@ -18,16 +18,14 @@ describe('resolveConfig', () => {
     expect(resolveConfig(custom, custom)).toMatchObject({ positionMode: 'LANE', aramSize: null });
   });
 
-  test('20·40명 내전은 판수를 받지 않고, 인원을 생략하면 10명이다', () => {
-    const { series: _series, ...noSeries } = custom;
-    const bracket = { ...noSeries, customSize: 20 };
-    expect(resolveConfig(bracket, bracket)).toMatchObject({ customSize: 20, series: null });
-    expect(() =>
-      resolveConfig({ ...custom, customSize: 40 }, { ...custom, customSize: 40 }),
-    ).toThrow('series is not allowed');
+  test('내전 인원은 생략하면 10명이고, 내전이 아니면 받지 않는다', () => {
     expect(resolveConfig(custom, custom).customSize).toBe(10);
-    expect(() => resolveConfig(noSeries, noSeries)).toThrow('series is required');
-    expect(resolveConfig({ ...custom, customSize: 20 }, { customSize: 20 }).series).toBeNull();
+    expect(resolveConfig({ ...custom, customSize: 40 }, { customSize: 40 }).customSize).toBe(40);
+    const flex = { ...base, recruitType: 'FLEX' as const };
+    expect(resolveConfig({ ...flex, customSize: 20 }, flex).customSize).toBeNull();
+    expect(() => resolveConfig(flex, { ...flex, customSize: 20 })).toThrow(
+      'customSize is not allowed',
+    );
   });
 
   test('종류에 안 맞는 필드를 직접 보내면 400', () => {
