@@ -17,6 +17,7 @@ import {
 } from '../database/schema.js';
 import { mainAccountMap, subAccountLink } from '../database/subAccountLink.js';
 import { BusinessError } from '../types/error.js';
+import { botNotifyService } from './botNotify.service.js';
 import {
   HOUR_MS,
   MemberView,
@@ -40,14 +41,16 @@ import {
   RecruitSeries,
   RecruitStartMode,
   RecruitStatus,
+  RecruitTimeConflict,
+  RecruitTimeNotice,
   RecruitUpdateInput,
 } from '../types/recruit.js';
 import {
-  closeDateOf,
+  closeDateAfter,
   fillsFirstTeam,
   opensWait,
   isFull,
-  isStartDateAllowed,
+  isDateAllowed,
   isTierEligible,
   isTierRangeValid,
   layoutOf,
@@ -79,6 +82,8 @@ type Config = {
   customSize: number | null;
   startMode: RecruitStartMode;
   startDate: Date | null;
+  /** 모바시만. 시각 모집의 마감은 시작 시각에서 정해진다. */
+  closeDate: Date | null;
   minTier: string | null;
   maxTier: string | null;
   minGames: number;
@@ -114,6 +119,8 @@ export const resolveConfig = (
     startMode: merged.startMode,
     startDate:
       merged.startMode === 'TIME' ? (merged.startDate ?? null) : drop('startDate', 'for MOBASI'),
+    closeDate:
+      merged.startMode === 'MOBASI' ? (merged.closeDate ?? null) : drop('closeDate', 'for TIME'),
     minTier: merged.minTier ?? null,
     maxTier: merged.maxTier ?? null,
     minGames: merged.minGames ?? 0,
@@ -142,10 +149,18 @@ const toConfigPatch = (input: RecruitUpdateInput): Partial<Config> => {
     const value = input[key];
     if (value === undefined) return;
     if (key === 'startDate') patch.startDate = value ? new Date(value as string) : null;
-    else if (key === 'minGames') patch.minGames = (value as number | null) ?? 0;
+    else if (key === 'closeDate') {
+      if (value) patch.closeDate = new Date(value as string);
+    } else if (key === 'minGames') patch.minGames = (value as number | null) ?? 0;
     else (patch as Record<string, unknown>)[key] = value;
   });
   return patch;
+};
+
+const assertDateAllowed = (key: 'startDate' | 'closeDate', date: Date | null, now: Date) => {
+  if (date && !isDateAllowed(date, now)) {
+    throw invalid(`${key} must be later than now and within the day after tomorrow (KST)`);
+  }
 };
 
 const customSizeOf = (r: Pick<Recruit, 'recruitType' | 'customSize'>) =>
@@ -161,6 +176,7 @@ const configOf = (r: Recruit): Config => ({
   customSize: customSizeOf(r),
   startMode: r.startMode as RecruitStartMode,
   startDate: r.startDate,
+  closeDate: r.startMode === 'MOBASI' ? r.closeDate : null,
   minTier: r.minTier,
   maxTier: r.maxTier,
   minGames: r.minGames,
@@ -201,6 +217,28 @@ const isActive = (e: RecruitEntry) => e.cancelDate === null;
 
 const seated = (entries: RecruitEntry[]): SeatedEntry[] =>
   entries.filter(isActive).map((e) => ({ id: e.id, teamNo: e.teamNo, lane: e.lane, seq: e.seq }));
+
+/**
+ * @desc 시작 시각 변경을 알릴 대상과 내용. 바꾼 사람은 뺀다
+ */
+export const timeNotice = (
+  guildId: string,
+  from: Date | null,
+  detail: RecruitDetail,
+): RecruitTimeNotice | null => {
+  const members = [...detail.teams.flatMap((t) => t.entries), ...(detail.wait?.entries ?? [])]
+    .filter((e) => !e.isMe)
+    .map((e) => ({ discordMemberId: e.memberId, timeConflicts: e.timeConflicts }));
+  if (members.length === 0) return null;
+  return {
+    guildId,
+    recruitId: detail.id,
+    title: detail.title,
+    from,
+    to: detail.startDate,
+    members,
+  };
+};
 
 type Profile = { displayName: string; avatarUrl: string | null };
 type RiotInfo = {
@@ -316,12 +354,11 @@ export class RecruitService {
       ...entries.map((e) => e.memberId),
       ...cancelled.flatMap((e) => (e.cancelledBy ? [e.cancelledBy] : [])),
     ];
-    const [profiles, riot] = await Promise.all([
+    const activeIds = active.map((e) => e.memberId);
+    const [profiles, riot, conflicts] = await Promise.all([
       this.loadProfiles(row.guildId, memberIds, executor),
-      this.loadRiotInfo(
-        active.map((e) => e.memberId),
-        executor,
-      ),
+      this.loadRiotInfo(activeIds, executor),
+      this.findTimeConflicts(row, activeIds, now, executor),
     ]);
     const memberView = (memberId: string): MemberView => ({
       memberId,
@@ -343,6 +380,7 @@ export class RecruitService {
         mainPosition: r?.mainPosition ?? null,
         applyDate: e.applyDate,
         isMe: e.memberId === actor.memberId,
+        timeConflicts: conflicts.get(e.memberId) ?? [],
       };
     };
 
@@ -475,16 +513,15 @@ export class RecruitService {
     now = new Date(),
   ): Promise<RecruitDetail> {
     const config = resolveConfig(toConfigPatch(input) as Config, input);
-    if (config.startDate && !isStartDateAllowed(config.startDate, now)) {
-      throw invalid('startDate must be later than now and within the day after tomorrow (KST)');
-    }
+    assertDateAllowed('startDate', config.startDate, now);
+    assertDateAllowed('closeDate', config.closeDate, now);
     return db.transaction(async (tx) => {
       const [row] = await tx
         .insert(recruit)
         .values({
           guildId,
           ...config,
-          closeDate: closeDateOf(config.startMode, config.startDate, now),
+          closeDate: config.closeDate ?? closeDateAfter(config.startDate ?? now),
           createdBy: actor.memberId,
           createDate: now,
         })
@@ -497,7 +534,8 @@ export class RecruitService {
   }
 
   /**
-   * @desc 모집 수정. 신청자가 있으면 잠긴 필드는 바꿀 수 없다
+   * @desc 모집 수정. 신청자가 있으면 잠긴 필드는 바꿀 수 없다.
+   * 시작 시각이 바뀌면 겹치더라도 신청은 그대로 두고, 바꾼 사람을 뺀 신청자에게 알린다.
    */
   async update(
     guildId: string,
@@ -506,7 +544,7 @@ export class RecruitService {
     actor: RecruitActor,
     now = new Date(),
   ): Promise<RecruitDetail> {
-    return db.transaction(async (tx) => {
+    const { detail, notice } = await db.transaction(async (tx) => {
       const row = await this.findRecruit(guildId, id, tx, true);
       if (!actor.isManager && row.createdBy !== actor.memberId) throw forbidden();
       if (isClosedAt(row, now)) throw closed();
@@ -531,9 +569,11 @@ export class RecruitService {
       const startChanged =
         config.startMode !== current.startMode ||
         config.startDate?.getTime() !== current.startDate?.getTime();
-      if (startChanged && config.startDate && !isStartDateAllowed(config.startDate, now)) {
-        throw invalid('startDate must be later than now and within the day after tomorrow (KST)');
+      if (startChanged) assertDateAllowed('startDate', config.startDate, now);
+      if (config.closeDate?.getTime() !== current.closeDate?.getTime()) {
+        assertDateAllowed('closeDate', config.closeDate, now);
       }
+      if (config.startMode === 'MOBASI') config.closeDate ??= closeDateAfter(now);
 
       // 잠금이 풀려 있다는 건 남은 신청자가 없다는 뜻이다. 예전 팀 수가 남으면 새 정원에 곱해진다.
       const layoutChanged =
@@ -545,7 +585,7 @@ export class RecruitService {
         .update(recruit)
         .set({
           ...config,
-          closeDate: closeDateOf(config.startMode, config.startDate, row.createDate),
+          closeDate: config.closeDate ?? closeDateAfter(config.startDate as Date),
           ...(layoutChanged ? { teamCount: 1, waitOpen: false, confirmDate: null } : {}),
         })
         .where(eq(recruit.id, row.id))
@@ -562,8 +602,15 @@ export class RecruitService {
           },
         ]);
       }
-      return this.buildDetail(updated, entries, actor, now, tx);
+      const result = await this.buildDetail(updated, entries, actor, now, tx);
+      return {
+        detail: result,
+        notice: startChanged ? timeNotice(guildId, current.startDate, result) : null,
+      };
     });
+    // 커밋 전에 보내면 롤백된 변경을 알릴 수 있다.
+    if (notice) botNotifyService.notifyRecruitTime(notice);
+    return detail;
   }
 
   /**
@@ -650,8 +697,14 @@ export class RecruitService {
       if (entries.some((e) => isActive(e) && e.memberId === actor.memberId)) {
         throw fail('Already applied', 409, 'entry-duplicate');
       }
-      if (row.recruitType === 'CUSTOM' && row.startMode === 'TIME' && row.startDate) {
-        await this.assertNoTimeConflict(tx, row, actor.memberId, now);
+      const conflicts = await this.findTimeConflicts(row, [actor.memberId], now, tx);
+      const conflict = conflicts.get(actor.memberId)?.[0];
+      if (conflict) {
+        throw fail(
+          `Already applied to "${conflict.title}" starting at ${conflict.startDate.toISOString()}`,
+          409,
+          'recruit-time-conflict',
+        );
       }
 
       const layout = layoutOf(row);
@@ -723,15 +776,33 @@ export class RecruitService {
     });
   }
 
-  private async assertNoTimeConflict(tx: DbOrTx, row: Recruit, memberId: string, now: Date) {
-    const start = (row.startDate as Date).getTime();
-    const [conflict] = await tx
-      .select({ title: recruit.title, startDate: recruit.startDate })
+  /**
+   * @desc 사람마다 시간이 겹치는 다른 내전. 이 모집이나 상대 모집이 종료됐으면 겹침으로 보지 않는다
+   */
+  private async findTimeConflicts(
+    row: Recruit,
+    memberIds: string[],
+    now: Date,
+    executor: DbOrTx,
+  ): Promise<Map<string, RecruitTimeConflict[]>> {
+    const conflicts = new Map<string, RecruitTimeConflict[]>();
+    const isTimedCustom = row.recruitType === 'CUSTOM' && row.startMode === 'TIME';
+    if (!isTimedCustom || !row.startDate || isClosedAt(row, now) || memberIds.length === 0) {
+      return conflicts;
+    }
+    const start = row.startDate.getTime();
+    const rows = await executor
+      .select({
+        memberId: recruitEntry.memberId,
+        recruitId: recruit.id,
+        title: recruit.title,
+        startDate: recruit.startDate,
+      })
       .from(recruitEntry)
       .innerJoin(recruit, eq(recruit.id, recruitEntry.recruitId))
       .where(
         and(
-          eq(recruitEntry.memberId, memberId),
+          inArray(recruitEntry.memberId, memberIds),
           isNull(recruitEntry.cancelDate),
           eq(recruit.guildId, row.guildId),
           ne(recruit.id, row.id),
@@ -742,14 +813,13 @@ export class RecruitService {
           lt(recruit.startDate, new Date(start + RECRUIT_TIME_CONFLICT_MS)),
         ),
       )
-      .limit(1);
-    if (conflict) {
-      throw fail(
-        `Already applied to "${conflict.title}" starting at ${(conflict.startDate as Date).toISOString()}`,
-        409,
-        'recruit-time-conflict',
-      );
-    }
+      .orderBy(asc(recruit.startDate), asc(recruit.id));
+    rows.forEach(({ memberId, startDate, ...rest }) => {
+      const list = conflicts.get(memberId) ?? [];
+      list.push({ ...rest, startDate: startDate as Date });
+      conflicts.set(memberId, list);
+    });
+    return conflicts;
   }
 
   /**

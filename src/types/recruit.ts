@@ -67,6 +67,7 @@ export interface RecruitConfigInput {
   customSize?: number | null;
   startMode: RecruitStartMode;
   startDate?: string | null;
+  closeDate?: string | null;
   minTier?: RecruitTier | null;
   maxTier?: RecruitTier | null;
   minGames?: number | null;
@@ -98,6 +99,13 @@ export interface MemberView {
   displayName: string;
 }
 
+/** 시작 시각이 앞뒤 2시간 안으로 겹치는, 그 사람이 신청한 다른 내전. */
+export interface RecruitTimeConflict {
+  recruitId: number;
+  title: string;
+  startDate: Date;
+}
+
 export interface RecruitEntryView {
   entryId: number;
   order: number;
@@ -112,6 +120,7 @@ export interface RecruitEntryView {
   mainPosition: string | null;
   applyDate: Date;
   isMe: boolean;
+  timeConflicts: RecruitTimeConflict[];
 }
 
 export interface RecruitCancelView {
@@ -218,6 +227,16 @@ export interface RecruitLogView {
   target: MemberView | null;
   detail: Record<string, unknown> | null;
   createDate: Date;
+}
+
+/** 시작 시각 변경 알림. 시각이 null이면 모바시다. */
+export interface RecruitTimeNotice {
+  guildId: string;
+  recruitId: number;
+  title: string;
+  from: Date | null;
+  to: Date | null;
+  members: { discordMemberId: string; timeConflicts: RecruitTimeConflict[] }[];
 }
 
 /** 요청 주체. 권한 판정은 라우트 쪽에서 끝내고 결과만 넘긴다. */

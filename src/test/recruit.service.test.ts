@@ -1,8 +1,9 @@
 import { describe, expect, jest, test } from '@jest/globals';
+import { RecruitDetail } from '../types/recruit.js';
 
 jest.unstable_mockModule('../database/connectionPool.js', () => ({ db: {} }));
 
-const { configChanges, resolveConfig } = await import('../services/recruit.service.js');
+const { configChanges, resolveConfig, timeNotice } = await import('../services/recruit.service.js');
 
 const base = { title: '내전', recruitType: 'CUSTOM' as const, startMode: 'MOBASI' as const };
 const custom = {
@@ -54,6 +55,17 @@ describe('resolveConfig', () => {
     );
   });
 
+  test('종료 시각은 모바시만 받고, 시간 정하기로 바꾸면 비운다', () => {
+    const start = new Date('2026-12-05T12:00:00.000Z');
+    const end = new Date('2026-12-05T15:00:00.000Z');
+    const timed = { ...custom, startMode: 'TIME' as const, startDate: start, closeDate: end };
+    expect(resolveConfig({ ...custom, closeDate: end }, { closeDate: end }).closeDate).toBe(end);
+    expect(() => resolveConfig(timed, { closeDate: end })).toThrow(
+      'closeDate is not allowed for TIME',
+    );
+    expect(resolveConfig(timed, { startMode: 'TIME', startDate: start }).closeDate).toBeNull();
+  });
+
   test('최소 티어가 최대 티어보다 높으면 400', () => {
     const c = { ...custom, minTier: 'DIAMOND', maxTier: 'GOLD' };
     expect(() => resolveConfig(c, c)).toThrow('minTier cannot be higher');
@@ -76,5 +88,29 @@ describe('configChanges', () => {
       startDate: { from: '2026-12-05T12:00:00.000Z', to: '2026-12-05T13:00:00.000Z' },
     });
     expect(configChanges(before, { ...before })).toEqual({});
+  });
+});
+
+describe('timeNotice', () => {
+  const from = new Date('2026-12-18T11:00:00Z');
+  const entry = (memberId: string, isMe = false) => ({ memberId, isMe, timeConflicts: [] });
+  const detail = (overrides: object) =>
+    ({
+      id: 31,
+      title: '내전',
+      startDate: new Date('2026-12-18T12:00:00Z'),
+      teams: [{ teamNo: 1, isFull: false, entries: [entry('1'), entry('2', true)] }],
+      wait: { entries: [entry('3')] },
+      ...overrides,
+    }) as unknown as RecruitDetail;
+
+  test('팀과 대기 모두에게 알리고, 바꾼 사람은 뺀다', () => {
+    const notice = timeNotice('g1', from, detail({}));
+    expect(notice).toMatchObject({ guildId: 'g1', recruitId: 31, title: '내전', from });
+    expect(notice?.members.map((m) => m.discordMemberId)).toEqual(['1', '3']);
+  });
+
+  test('알릴 사람이 없으면 보내지 않는다', () => {
+    expect(timeNotice('g1', from, detail({ teams: [], wait: null }))).toBeNull();
   });
 });

@@ -12,7 +12,7 @@ import {
   RecruitSeries,
 } from '../types/recruit.js';
 import { insertRecruitLogs, recruitService } from './recruit.service.js';
-import { closeDateOf, dueOccurrence, isTierRangeValid, nextOccurrence } from './recruitRules.js';
+import { closeDateAfter, dueOccurrence, isTierRangeValid, nextOccurrence } from './recruitRules.js';
 
 const notFound = () =>
   new BusinessError('Recruit schedule not found', 404, {
@@ -91,7 +91,7 @@ export class RecruitScheduleService {
         customSize: row.customSize,
         startMode: 'TIME',
         startDate: occurrence.startDate,
-        closeDate: closeDateOf('TIME', occurrence.startDate, now),
+        closeDate: closeDateAfter(occurrence.startDate),
         minTier: row.minTier,
         maxTier: row.maxTier,
         minGames: row.minGames,

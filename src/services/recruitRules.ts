@@ -7,7 +7,6 @@ import {
   RECRUIT_TIERS,
   RecruitDay,
   RecruitLane,
-  RecruitStartMode,
 } from '../types/recruit.js';
 
 const DAY_MS = 24 * HOUR_MS;
@@ -190,14 +189,8 @@ export const isTierEligible = (
 export const isTierRangeValid = (minTier?: string | null, maxTier?: string | null) =>
   !minTier || !maxTier || tierRank(minTier) <= tierRank(maxTier);
 
-export const closeDateOf = (
-  startMode: RecruitStartMode | string,
-  startDate: Date | null,
-  createDate: Date,
-): Date => {
-  const base = startMode === 'TIME' && startDate ? startDate : createDate;
-  return new Date(base.getTime() + RECRUIT_CLOSE_AFTER_MS);
-};
+export const closeDateAfter = (from: Date): Date =>
+  new Date(from.getTime() + RECRUIT_CLOSE_AFTER_MS);
 
 /** KST 기준 자정(UTC epoch ms). */
 const kstMidnight = (ms: number) =>
@@ -211,10 +204,10 @@ const kstDayOf = (ms: number): RecruitDay => {
   return RECRUIT_DAYS[(sundayFirst + 6) % 7];
 };
 
-/** 시각 모집은 지금 이후, KST로 오늘·내일·모레 안이어야 한다. */
-export const isStartDateAllowed = (startDate: Date, now: Date): boolean => {
-  if (startDate.getTime() <= now.getTime()) return false;
-  return startDate.getTime() < kstMidnight(now.getTime()) + 3 * DAY_MS;
+/** 시작 시각과 모바시 종료 시각은 지금 이후, KST로 오늘·내일·모레 안이어야 한다. */
+export const isDateAllowed = (date: Date, now: Date): boolean => {
+  if (date.getTime() <= now.getTime()) return false;
+  return date.getTime() < kstMidnight(now.getTime()) + 3 * DAY_MS;
 };
 
 const parseStartTime = (startTime: string) => {

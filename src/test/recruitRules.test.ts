@@ -1,9 +1,9 @@
 import { describe, expect, test } from '@jest/globals';
 import {
-  closeDateOf,
+  closeDateAfter,
   dueOccurrence,
   fillsFirstTeam,
-  isStartDateAllowed,
+  isDateAllowed,
   isTierEligible,
   layoutOf,
   nextOccurrence,
@@ -319,14 +319,13 @@ const now = new Date('2026-12-05T06:00:00.000Z');
 
 describe('시작 시각·마감', () => {
   test('KST 오늘~모레, 지금 이후만 된다', () => {
-    expect(isStartDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now)).toBe(false);
-    expect(isStartDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now)).toBe(true);
-    expect(isStartDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now)).toBe(false);
+    expect(isDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now)).toBe(false);
+    expect(isDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now)).toBe(true);
+    expect(isDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now)).toBe(false);
   });
-  test('시각 모집은 시작 + 6시간, 모바시는 만든 시각 + 6시간', () => {
+  test('마감 기본값은 6시간 뒤다', () => {
     const start = new Date('2026-12-05T12:00:00.000Z');
-    expect(closeDateOf('TIME', start, now).toISOString()).toBe('2026-12-05T18:00:00.000Z');
-    expect(closeDateOf('MOBASI', null, now).toISOString()).toBe('2026-12-05T12:00:00.000Z');
+    expect(closeDateAfter(start).toISOString()).toBe('2026-12-05T18:00:00.000Z');
   });
 });
 

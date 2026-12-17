@@ -62,6 +62,7 @@ const recruitFields = {
   customSize: customSize.nullish(),
   startMode: z.enum(RECRUIT_START_MODES),
   startDate: z.iso.datetime({ offset: true }).nullish(),
+  closeDate: z.iso.datetime({ offset: true }).nullish(),
   minTier: tier,
   maxTier: tier,
   minGames,
@@ -165,7 +166,7 @@ router.post(
   '/:guildId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 만들기'
-    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. 내전 인원 customSize는 10·20·40(생략 시 10)이고 10명씩 팀을 채운다. TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
+    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. 내전 인원 customSize는 10·20·40(생략 시 10)이고 10명씩 팀을 채운다. MOBASI는 closeDate로 종료 시각을 정할 수 있다(지금 이후, KST 오늘~모레. 생략 시 6시간 뒤, TIME이면 보내지 않는다). TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -177,7 +178,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(1팀의 한 라인, 라인이 없으면 10명이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(1팀의 한 라인, 라인이 없으면 10명이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. timeConflicts는 그 참가자가 신청한 다른 내전 중 시작 시각이 앞뒤 2시간 안으로 겹치는 것(없으면 빈 배열). 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -189,7 +190,7 @@ router.patch(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 수정'
-    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·customSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
+    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·customSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 시작 시각을 바꿔 다른 내전과 겹치게 돼도 신청은 그대로 두고, 바꾼 사람을 뺀 신청자 전원에게 디스코드 DM으로 알린다. 모바시는 closeDate로 종료 시각을 바꾼다(생략하면 그대로, 시간 정하기에서 모바시로 바꾸면서 생략하면 지금부터 6시간 뒤). 마감되면 409 recruit-closed.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
