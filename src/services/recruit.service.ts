@@ -208,9 +208,18 @@ export const insertRecruitLogs = async (executor: DbOrTx, logs: InsertRecruitLog
 const isClosedAt = (r: Pick<Recruit, 'closeDate'>, now: Date) =>
   r.closeDate.getTime() <= now.getTime();
 
-const statusOf = (r: Pick<Recruit, 'closeDate' | 'confirmDate'>, now: Date): RecruitStatus => {
-  if (isClosedAt(r, now)) return 'ENDED';
-  return r.confirmDate ? 'CONFIRMED' : 'OPEN';
+/**
+ * @desc 상태와 확정 시각. 확정 뒤 1팀에 빈자리가 남으면 다시 모집이다.
+ * confirm_date는 지우지 않는다. 경기 직전에 한 명이 빠져도 리플로 종료하려면 확정된 적이 있는지 알아야 한다.
+ */
+export const progressOf = (
+  r: Pick<Recruit, 'closeDate' | 'confirmDate' | 'endMatchId'>,
+  isFirstTeamFull: boolean,
+  now: Date,
+): { status: RecruitStatus; confirmDate: Date | null } => {
+  const confirmDate = isFirstTeamFull || r.endMatchId ? r.confirmDate : null;
+  if (isClosedAt(r, now)) return { status: 'ENDED', confirmDate };
+  return { status: confirmDate ? 'CONFIRMED' : 'OPEN', confirmDate };
 };
 
 const isActive = (e: RecruitEntry) => e.cancelDate === null;
@@ -425,8 +434,7 @@ export class RecruitService {
       startDate: row.startDate,
       closeDate: row.closeDate,
       isClosed: isClosedAt(row, now),
-      status: statusOf(row, now),
-      confirmDate: row.confirmDate,
+      ...progressOf(row, isFull(layout, seats, 1), now),
       endMatchId: row.endMatchId,
       condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
       prize:
@@ -492,8 +500,7 @@ export class RecruitService {
         startDate: row.startDate,
         closeDate: row.closeDate,
         isClosed: isClosedAt(row, now),
-        status: statusOf(row, now),
-        confirmDate: row.confirmDate,
+        ...progressOf(row, isFull(layout, seats, 1), now),
         endMatchId: row.endMatchId,
         entryCount: own.length,
         fullTeamCount,
@@ -717,9 +724,7 @@ export class RecruitService {
         throw fail(messages[placement.error], 409, placement.error);
       }
 
-      const confirms =
-        row.confirmDate === null &&
-        fillsFirstTeam(layout, seated(entries), placement.teamNo, lane.lane);
+      const confirms = fillsFirstTeam(layout, seated(entries), placement.teamNo, lane.lane);
 
       const seq = row.entrySeq + 1;
       await tx.insert(recruitEntry).values({
@@ -823,7 +828,8 @@ export class RecruitService {
   }
 
   /**
-   * @desc 신청 취소. 본인 또는 운영진만. 확정 팀에서 빠지면 대기 칸의 같은 라인 사람이 올라온다
+   * @desc 신청 취소. 본인 또는 운영진만. 팀에서 빠지면 대기 칸의 같은 라인 사람이 올라오고,
+   * 올라올 사람이 없어 1팀에 빈자리가 남으면 확정이 풀린다
    */
   async cancel(
     guildId: string,
@@ -869,6 +875,8 @@ export class RecruitService {
           .set({ teamNo: entry.teamNo })
           .where(eq(recruitEntry.id, promoted.id));
         logs.push(this.promoteLog(row.id, entries, promoted, entry.teamNo as number, now));
+      } else if (entry.teamNo === 1 && isFull(layoutOf(row), seated(entries), 1)) {
+        logs.push({ recruitId: row.id, eventType: 'REOPEN', createDate: now });
       }
       await insertRecruitLogs(tx, logs);
       return this.buildDetail(row, await this.findEntries([row.id], tx), actor, now, tx);
@@ -955,8 +963,8 @@ export class RecruitService {
         logs.push(this.promoteLog(row.id, entries, plan.promote, entry.teamNo as number, now));
       }
       const changed = await this.findEntries([row.id], tx);
-      // 1팀이 덜 찬 채로도 대기를 받으므로, 라인 변경으로 1팀이 처음 다 찰 수 있다.
-      const confirms = row.confirmDate === null && isFull(layout, seated(changed), 1);
+      // 1팀이 덜 찬 채로도 대기를 받으므로, 라인 변경으로 1팀이 다 찰 수 있다.
+      const confirms = !isFull(layout, seated(entries), 1) && isFull(layout, seated(changed), 1);
       if (confirms) logs.push({ recruitId: row.id, eventType: 'CONFIRM', createDate: now });
       const [updated] = await tx
         .update(recruit)
@@ -1007,7 +1015,7 @@ export class RecruitService {
   }
 
   /**
-   * @desc 확정된 내전 중 그 경기 리플이 올라온 모집을 종료한다. 잡에서 부른다.
+   * @desc 확정된 적이 있는 내전 중 그 경기 리플이 올라온 모집을 종료한다. 잡에서 부른다.
    */
   async endByReplays(now = new Date()) {
     // 잡이 잠시 멈췄어도 마감 직전에 올라온 리플을 놓치지 않게 마감 직후 모집까지 본다.

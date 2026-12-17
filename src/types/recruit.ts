@@ -214,6 +214,7 @@ export const RECRUIT_LOG_TYPES = [
   'PROMOTE',
   'TEAM_CONFIRM',
   'CONFIRM',
+  'REOPEN',
   'END',
   'CLOSE',
 ] as const;

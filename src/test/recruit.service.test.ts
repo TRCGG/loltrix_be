@@ -3,7 +3,9 @@ import { RecruitDetail } from '../types/recruit.js';
 
 jest.unstable_mockModule('../database/connectionPool.js', () => ({ db: {} }));
 
-const { configChanges, resolveConfig, timeNotice } = await import('../services/recruit.service.js');
+const { configChanges, progressOf, resolveConfig, timeNotice } = await import(
+  '../services/recruit.service.js'
+);
 
 const base = { title: '내전', recruitType: 'CUSTOM' as const, startMode: 'MOBASI' as const };
 const custom = {
@@ -88,6 +90,23 @@ describe('configChanges', () => {
       startDate: { from: '2026-12-05T12:00:00.000Z', to: '2026-12-05T13:00:00.000Z' },
     });
     expect(configChanges(before, { ...before })).toEqual({});
+  });
+});
+
+describe('progressOf', () => {
+  const now = new Date('2026-12-18T12:00:00Z');
+  const confirmDate = new Date('2026-12-18T11:00:00Z');
+  const open = { closeDate: new Date('2026-12-18T18:00:00Z'), confirmDate, endMatchId: null };
+
+  test('1팀이 다 차 있으면 확정, 빈자리가 남으면 확정이 풀린다', () => {
+    expect(progressOf(open, true, now)).toEqual({ status: 'CONFIRMED', confirmDate });
+    expect(progressOf(open, false, now)).toEqual({ status: 'OPEN', confirmDate: null });
+  });
+
+  test('리플로 종료됐으면 빈자리가 있었어도 확정 시각을 보여 준다', () => {
+    const ended = { ...open, closeDate: now, endMatchId: 'm1' };
+    expect(progressOf(ended, false, now)).toEqual({ status: 'ENDED', confirmDate });
+    expect(progressOf({ ...ended, endMatchId: null }, false, now).confirmDate).toBeNull();
   });
 });
 

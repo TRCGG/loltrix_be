@@ -178,7 +178,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(1팀의 한 라인, 라인이 없으면 10명이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. timeConflicts는 그 참가자가 신청한 다른 내전 중 시작 시각이 앞뒤 2시간 안으로 겹치는 것(없으면 빈 배열). 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(1팀의 한 라인, 라인이 없으면 10명이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. timeConflicts는 그 참가자가 신청한 다른 내전 중 시작 시각이 앞뒤 2시간 안으로 겹치는 것(없으면 빈 배열). 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참. 취소로 1팀에 빈자리가 남으면 다시 OPEN)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -250,7 +250,7 @@ router.get(
   '/:guildId/:recruitId/logs',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 참가 로그'
-    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 리플 없이 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
+    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, REOPEN(확정이 풀려 다시 모집), END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 리플 없이 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
