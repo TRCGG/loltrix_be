@@ -724,7 +724,7 @@ export class RecruitService {
         throw fail('Already applied', 409, 'entry-duplicate');
       }
       if (row.recruitType === 'CUSTOM' && row.startMode === 'TIME' && row.startDate) {
-        await this.assertNoTimeConflict(tx, row, actor.memberId);
+        await this.assertNoTimeConflict(tx, row, actor.memberId, now);
       }
 
       const layout = layoutOf(row);
@@ -800,7 +800,7 @@ export class RecruitService {
     });
   }
 
-  private async assertNoTimeConflict(tx: DbOrTx, row: Recruit, memberId: string) {
+  private async assertNoTimeConflict(tx: DbOrTx, row: Recruit, memberId: string, now: Date) {
     const start = (row.startDate as Date).getTime();
     const [conflict] = await tx
       .select({ title: recruit.title, startDate: recruit.startDate })
@@ -814,6 +814,7 @@ export class RecruitService {
           ne(recruit.id, row.id),
           eq(recruit.recruitType, 'CUSTOM'),
           eq(recruit.startMode, 'TIME'),
+          gt(recruit.closeDate, now),
           gt(recruit.startDate, new Date(start - RECRUIT_TIME_CONFLICT_MS)),
           lt(recruit.startDate, new Date(start + RECRUIT_TIME_CONFLICT_MS)),
         ),
