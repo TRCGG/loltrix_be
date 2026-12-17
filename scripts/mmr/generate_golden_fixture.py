@@ -131,6 +131,8 @@ def round_nested(value):
     # position_report JSON 안의 실수도 결과 컬럼처럼 pandas(numpy) 방식으로 둘째 자리 반올림한다.
     if isinstance(value, dict):
         return {k: round_nested(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [round_nested(v) for v in value]
     if isinstance(value, float):
         return float(np.round(value, 2))
     return value
