@@ -195,10 +195,8 @@ describe('입력 검증', () => {
     ).toBe(400);
   });
 
-  test('모르는 라인이면 400', async () => {
-    expect((await send('POST', `/recruits/${encoded}/7/entries`, { lane: 'BOT' })).status).toBe(
-      400,
-    );
+  test.each(['BOT', 'ANY'])('모르는 라인(%s)이면 400', async (lane) => {
+    expect((await send('POST', `/recruits/${encoded}/7/entries`, { lane })).status).toBe(400);
   });
 
   test('라인 변경은 라인이 필수이고, 받은 라인과 recruitId를 넘긴다', async () => {
@@ -207,9 +205,9 @@ describe('입력 검증', () => {
       400,
     );
     expect(changeLane).not.toHaveBeenCalled();
-    const res = await send('PATCH', `/recruits/${encoded}/7/entries/me`, { lane: 'ANY' });
+    const res = await send('PATCH', `/recruits/${encoded}/7/entries/me`, { lane: 'MID' });
     expect(res.status).toBe(200);
-    expect(changeLane).toHaveBeenCalledWith(GUILD, 7, 'ANY', { memberId: '222', isManager: false });
+    expect(changeLane).toHaveBeenCalledWith(GUILD, 7, 'MID', { memberId: '222', isManager: false });
   });
 
   test('참가 로그는 클랜 멤버면 볼 수 있고, 아니면 403', async () => {

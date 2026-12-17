@@ -1,6 +1,5 @@
 import {
   HOUR_MS,
-  RECRUIT_ANY_LANE,
   RECRUIT_CLOSE_AFTER_MS,
   RECRUIT_DAYS,
   RECRUIT_LANES,
@@ -74,7 +73,10 @@ export const fillsFirstTeam = (
   lane: string | null,
 ) => teamNo === 1 && isFull(layout, [...entries, { id: 0, teamNo, lane, seq: 0 }], 1);
 
-export type PlacementError = 'recruit-full' | 'recruit-wait-not-open' | 'recruit-lane-full';
+export const opensWait = (layout: RecruitLayout, entries: SeatedEntry[], lane: string | null) =>
+  layout.hasWait && !isVacant(layout, entries, 1, lane);
+
+export type PlacementError = 'recruit-full' | 'recruit-lane-full';
 
 export type Placement =
   | { ok: true; teamNo: number | null; waitOpen: boolean; promoteWaitTo: number | null }
@@ -90,12 +92,11 @@ export const placeEntry = (
   for (let teamNo = 1; teamNo <= state.teamCount; teamNo += 1) {
     if (isVacant(layout, entries, teamNo, lane)) {
       const after = [...entries, { id: 0, teamNo, lane, seq: 0 }];
-      const waitOpen = state.waitOpen || (layout.hasWait && isFull(layout, after, teamNo));
+      const waitOpen = state.waitOpen || opensWait(layout, after, lane);
       return { ok: true, teamNo, waitOpen, promoteWaitTo: null };
     }
   }
   if (!layout.hasWait) return { ok: false, error: 'recruit-full' };
-  if (!state.waitOpen) return { ok: false, error: 'recruit-wait-not-open' };
   if (isFull(layout, entries, null)) return { ok: false, error: 'recruit-full' };
   if (!isVacant(layout, entries, null, lane)) return { ok: false, error: 'recruit-lane-full' };
 
@@ -132,7 +133,6 @@ export const planLaneChange = (
   entry: SeatedEntry,
   lane: string | null,
 ): LaneChangePlan => {
-  if (!layout.byLane) return { ok: true, teamNo: entry.teamNo, promote: null };
   const others = entries.filter((e) => e.id !== entry.id);
 
   if (entry.teamNo === null) {
@@ -156,7 +156,6 @@ export const planLaneChange = (
 
 export type LaneError = 'lane-required' | 'lane-not-allowed' | 'lane-invalid';
 
-/** 종류·포지션 방식에 맞는 저장값. 자랭은 생략하면 상관없음이다. */
 export const normalizeLane = (
   r: { recruitType: string; positionMode: string | null },
   lane: string | undefined | null,
@@ -165,12 +164,6 @@ export const normalizeLane = (
   if (r.recruitType === 'CUSTOM' && r.positionMode === 'LANE') {
     if (!lane) return { ok: false, error: 'lane-required' };
     return isLaneName(lane)
-      ? { ok: true, lane: lane as RecruitLane }
-      : { ok: false, error: 'lane-invalid' };
-  }
-  if (r.recruitType === 'FLEX') {
-    if (!lane) return { ok: true, lane: RECRUIT_ANY_LANE };
-    return isLaneName(lane) || lane === RECRUIT_ANY_LANE
       ? { ok: true, lane: lane as RecruitLane }
       : { ok: false, error: 'lane-invalid' };
   }

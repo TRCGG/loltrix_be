@@ -20,7 +20,6 @@ import {
   updateRecruitSchedule,
 } from '../controllers/recruit.controller.js';
 import {
-  RECRUIT_ANY_LANE,
   RECRUIT_BAN_PICKS,
   RECRUIT_CANCEL_REASON_MAX,
   RECRUIT_DAYS,
@@ -93,11 +92,11 @@ export const recruitUpdateSchema = z.object({
 });
 export const recruitApplySchema = z.object({
   params: recruitParams,
-  body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]).optional() }),
+  body: z.object({ lane: z.enum(RECRUIT_LANES).optional() }),
 });
 export const recruitLaneSchema = z.object({
   params: recruitParams,
-  body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]) }),
+  body: z.object({ lane: z.enum(RECRUIT_LANES) }),
 });
 export const recruitCancelSchema = z.object({
   params: recruitParams,
@@ -178,7 +177,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(1팀의 한 라인, 라인이 없으면 10명이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. 내전은 10명씩 customSize만큼(1·2·4팀) 팀이 생기고, 그 뒤의 대기는 대타용(최대 10명)이다. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -214,7 +213,7 @@ router.post(
   '/:guildId/:recruitId/entries',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 신청'
-    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 자랭은 선택(생략 시 ANY), 포지션 자유·자동 배정 내전과 칼바람은 보내지 않는다. 자리는 서버가 정한다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-wait-not-open, recruit-lane-full, recruit-full.'
+    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 포지션 자유·자동 배정 내전과 자랭·칼바람은 보내지 않는다. 자리는 서버가 정한다. 포지션 선택 내전은 1팀이 덜 찼어도 그 라인이 찼으면 대기로 들어간다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-lane-full, recruit-full.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -238,7 +237,7 @@ router.patch(
   '/:guildId/:recruitId/entries/me',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 내 라인 변경'
-    #swagger.description = '포지션 선택 내전·자랭만. 지금 있는 칸(팀 또는 대기) 안에서 바꿀 라인에 빈자리가 있을 때만 바꾸고 신청 순서는 그대로다(없으면 409 recruit-lane-full). 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라가고, 팀에서 비운 라인에는 대기 칸의 같은 라인 사람이 올라온다. 같은 라인이면 아무것도 바꾸지 않는다. 응답은 상세와 같다.'
+    #swagger.description = '포지션 선택 내전만(그 밖에는 400). 지금 있는 칸(팀 또는 대기) 안에서 바꿀 라인에 빈자리가 있을 때만 바꾸고 신청 순서는 그대로다(없으면 409 recruit-lane-full). 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라가고, 팀에서 비운 라인에는 대기 칸의 같은 라인 사람이 올라온다. 같은 라인이면 아무것도 바꾸지 않는다. 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,

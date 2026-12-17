@@ -45,6 +45,7 @@ import {
 import {
   closeDateOf,
   fillsFirstTeam,
+  opensWait,
   isFull,
   isStartDateAllowed,
   isTierEligible,
@@ -207,6 +208,7 @@ type RiotInfo = {
   riotTag: string;
   soloTier: string | null;
   soloDivision: string | null;
+  mainPosition: string;
 };
 
 /**
@@ -257,6 +259,7 @@ export class RecruitService {
         riotTag: riotLink.riotNameTag,
         soloTier: riotLink.soloTier,
         soloDivision: riotLink.soloDivision,
+        mainPosition: riotLink.mainPosition,
       })
       .from(riotLink)
       .where(inArray(riotLink.discordMemberId, ids));
@@ -337,6 +340,7 @@ export class RecruitService {
         soloTier: r?.soloTier ?? null,
         soloDivision: r?.soloDivision ?? null,
         lane: e.lane as RecruitLane | null,
+        mainPosition: r?.mainPosition ?? null,
         applyDate: e.applyDate,
         isMe: e.memberId === actor.memberId,
       };
@@ -348,11 +352,13 @@ export class RecruitService {
       isFull: isFull(layout, seats, teamNo),
       entries: active.filter((e) => e.teamNo === teamNo).map(entryView),
     }));
+    const listed = new Set(active.map((e) => e.memberId));
     const cancels: RecruitCancelView[] = cancelled
       .sort(
         (a, b) =>
           (b.cancelDate as Date).getTime() - (a.cancelDate as Date).getTime() || b.id - a.id,
       )
+      .filter((e) => !listed.has(e.memberId) && listed.add(e.memberId))
       .map((e) => ({
         memberId: e.memberId,
         displayName: memberView(e.memberId).displayName,
@@ -653,7 +659,6 @@ export class RecruitService {
       if (!placement.ok) {
         const messages = {
           'recruit-full': 'This recruit is full',
-          'recruit-wait-not-open': 'The wait list opens after team 1 is full',
           'recruit-lane-full': 'This lane is full',
         };
         throw fail(messages[placement.error], 409, placement.error);
@@ -839,8 +844,9 @@ export class RecruitService {
       if (entry.lane === lane.lane) return this.buildDetail(row, entries, actor, now, tx);
 
       const seats = seated(entries);
+      const layout = layoutOf(row);
       const plan = planLaneChange(
-        layoutOf(row),
+        layout,
         row.teamCount,
         seats,
         seats.find((e) => e.id === entry.id) as SeatedEntry,
@@ -878,8 +884,20 @@ export class RecruitService {
           .where(eq(recruitEntry.id, plan.promote.id));
         logs.push(this.promoteLog(row.id, entries, plan.promote, entry.teamNo as number, now));
       }
+      const changed = await this.findEntries([row.id], tx);
+      // 1팀이 덜 찬 채로도 대기를 받으므로, 라인 변경으로 1팀이 처음 다 찰 수 있다.
+      const confirms = row.confirmDate === null && isFull(layout, seated(changed), 1);
+      if (confirms) logs.push({ recruitId: row.id, eventType: 'CONFIRM', createDate: now });
+      const [updated] = await tx
+        .update(recruit)
+        .set({
+          waitOpen: row.waitOpen || opensWait(layout, seated(changed), lane.lane),
+          ...(confirms ? { confirmDate: now } : {}),
+        })
+        .where(eq(recruit.id, row.id))
+        .returning();
       await insertRecruitLogs(tx, logs);
-      return this.buildDetail(row, await this.findEntries([row.id], tx), actor, now, tx);
+      return this.buildDetail(updated, changed, actor, now, tx);
     });
   }
 

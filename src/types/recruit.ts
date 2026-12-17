@@ -5,7 +5,6 @@ export const RECRUIT_BAN_PICKS = ['NORMAL', 'FEARLESS'] as const;
 export const RECRUIT_ARAM_SIZES = [5, 10] as const;
 export const RECRUIT_START_MODES = ['TIME', 'MOBASI'] as const;
 export const RECRUIT_LANES = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'] as const;
-export const RECRUIT_ANY_LANE = 'ANY';
 export const RECRUIT_TIERS = [
   'IRON',
   'BRONZE',
@@ -26,7 +25,7 @@ export type RecruitPositionMode = (typeof RECRUIT_POSITION_MODES)[number];
 export type RecruitSeries = (typeof RECRUIT_SERIES)[number];
 export type RecruitBanPick = (typeof RECRUIT_BAN_PICKS)[number];
 export type RecruitStartMode = (typeof RECRUIT_START_MODES)[number];
-export type RecruitLane = (typeof RECRUIT_LANES)[number] | typeof RECRUIT_ANY_LANE;
+export type RecruitLane = (typeof RECRUIT_LANES)[number];
 export type RecruitTier = (typeof RECRUIT_TIERS)[number];
 export type RecruitDay = (typeof RECRUIT_DAYS)[number];
 export type RecruitStatus = (typeof RECRUIT_STATUSES)[number];
@@ -110,6 +109,7 @@ export interface RecruitEntryView {
   soloTier: string | null;
   soloDivision: string | null;
   lane: RecruitLane | null;
+  mainPosition: string | null;
   applyDate: Date;
   isMe: boolean;
 }

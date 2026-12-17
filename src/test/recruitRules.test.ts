@@ -8,6 +8,7 @@ import {
   layoutOf,
   nextOccurrence,
   normalizeLane,
+  opensWait,
   pickPromotion,
   placeEntry,
   planLaneChange,
@@ -41,19 +42,24 @@ describe('placeEntry — 포지션 선택 내전', () => {
     });
   });
 
-  test('1팀 그 라인이 찼고 대기 칸이 안 열렸으면 막는다', () => {
-    const entries = [seat(1, 'MID'), seat(1, 'MID')];
-    expect(placeEntry(laneCustom, { teamCount: 1, waitOpen: false }, entries, 'MID')).toEqual({
-      ok: false,
-      error: 'recruit-wait-not-open',
+  test('1팀의 한 라인이 차면 대기 칸이 열리고, 1팀이 덜 찼어도 그 라인은 대기로 간다', () => {
+    const state = { teamCount: 1, waitOpen: false };
+    const one = [seat(1, 'MID')];
+    expect(placeEntry(laneCustom, state, one, 'TOP')).toMatchObject({ teamNo: 1, waitOpen: false });
+    expect(placeEntry(laneCustom, state, one, 'MID')).toMatchObject({ teamNo: 1, waitOpen: true });
+    const two = [...one, seat(1, 'MID')];
+    expect(placeEntry(laneCustom, state, two, 'MID')).toEqual({
+      ok: true,
+      teamNo: null,
+      waitOpen: true,
+      promoteWaitTo: null,
     });
-  });
-
-  test('1팀의 마지막 자리를 채우면 대기 칸이 열린다', () => {
-    const entries = fullTeam(1).slice(0, 9);
-    const missing = LANES.find((l) => entries.filter((e) => e.lane === l).length < 2) as string;
-    const result = placeEntry(laneCustom, { teamCount: 1, waitOpen: false }, entries, missing);
-    expect(result).toMatchObject({ ok: true, teamNo: 1, waitOpen: true });
+    const waiting = [...two, seat(null, 'MID'), seat(null, 'MID')];
+    expect(placeEntry(laneCustom, state, waiting, 'MID')).toEqual({
+      ok: false,
+      error: 'recruit-lane-full',
+    });
+    expect(placeEntry(laneCustom, state, waiting, 'TOP')).toMatchObject({ ok: true, teamNo: 1 });
   });
 
   test('1팀이 차면 대기 칸으로 가고, 대기 칸의 라인이 차면 막는다', () => {
@@ -136,15 +142,15 @@ describe('placeEntry — 그 밖의 종류', () => {
     });
   });
 
-  test('자랭은 같은 라인이 여러 명이어도 되고 5명이 차면 끝이다', () => {
-    const four = Array.from({ length: 4 }, () => seat(1, 'TOP'));
-    expect(placeEntry(flex, { teamCount: 1, waitOpen: false }, four, 'TOP')).toMatchObject({
+  test('자랭은 5명이 차면 끝이다', () => {
+    const four = Array.from({ length: 4 }, () => seat(1, null));
+    expect(placeEntry(flex, { teamCount: 1, waitOpen: false }, four, null)).toMatchObject({
       ok: true,
       teamNo: 1,
       waitOpen: false,
     });
     expect(
-      placeEntry(flex, { teamCount: 1, waitOpen: false }, [...four, seat(1, 'ANY')], 'ANY'),
+      placeEntry(flex, { teamCount: 1, waitOpen: false }, [...four, seat(1, null)], null),
     ).toEqual({ ok: false, error: 'recruit-full' });
   });
 
@@ -172,9 +178,21 @@ describe('fillsFirstTeam', () => {
   });
 
   test('자랭은 5명, 칼바람 10인은 10명에서 찬다', () => {
-    const four = Array.from({ length: 4 }, () => seat(1, 'ANY'));
-    expect(fillsFirstTeam(flex, four, 1, 'ANY')).toBe(true);
+    const four = Array.from({ length: 4 }, () => seat(1, null));
+    expect(fillsFirstTeam(flex, four, 1, null)).toBe(true);
     expect(fillsFirstTeam(aram10, four, 1, null)).toBe(false);
+  });
+});
+
+describe('opensWait', () => {
+  test('라인이 있으면 그 라인이, 없으면 1팀 전체가 차야 열린다. 자랭·칼바람은 열리지 않는다', () => {
+    expect(opensWait(laneCustom, [seat(1, 'TOP'), seat(1, 'TOP')], 'TOP')).toBe(true);
+    expect(opensWait(laneCustom, [seat(1, 'TOP'), seat(1, 'TOP')], 'MID')).toBe(false);
+    const ten = Array.from({ length: 10 }, () => seat(1, null));
+    expect(opensWait(freeCustom, ten.slice(1), null)).toBe(false);
+    expect(opensWait(freeCustom, ten, null)).toBe(true);
+    expect(opensWait(aram10, ten, null)).toBe(false);
+    expect(opensWait(flex, ten.slice(5), null)).toBe(false);
   });
 });
 
@@ -254,31 +272,19 @@ describe('planLaneChange', () => {
       error: 'recruit-lane-full',
     });
   });
-
-  test('자랭은 정원과 관계없이 바꾼다', () => {
-    const me = seat(1, 'TOP');
-    expect(planLaneChange(flex, 1, [seat(1, 'MID'), me], me, 'MID')).toEqual({
-      ok: true,
-      teamNo: 1,
-      promote: null,
-    });
-  });
 });
 
 describe('normalizeLane', () => {
   const lane = { recruitType: 'CUSTOM', positionMode: 'LANE' };
-  test('포지션 선택 내전은 라인 필수, ANY 불가', () => {
+  test('포지션 선택 내전은 라인 필수, 모르는 라인 불가', () => {
     expect(normalizeLane(lane, undefined)).toEqual({ ok: false, error: 'lane-required' });
     expect(normalizeLane(lane, 'ANY')).toEqual({ ok: false, error: 'lane-invalid' });
     expect(normalizeLane(lane, 'ADC')).toEqual({ ok: true, lane: 'ADC' });
   });
-  test('자랭은 생략하면 ANY', () => {
-    expect(normalizeLane({ recruitType: 'FLEX', positionMode: null }, undefined)).toEqual({
-      ok: true,
-      lane: 'ANY',
-    });
-  });
-  test('포지션 자유·자동 배정 내전과 칼바람은 라인을 받지 않는다', () => {
+  test('포지션 자유·자동 배정 내전과 자랭·칼바람은 라인을 받지 않는다', () => {
+    const flexRecruit = { recruitType: 'FLEX', positionMode: null };
+    expect(normalizeLane(flexRecruit, undefined)).toEqual({ ok: true, lane: null });
+    expect(normalizeLane(flexRecruit, 'TOP')).toEqual({ ok: false, error: 'lane-not-allowed' });
     expect(normalizeLane({ recruitType: 'CUSTOM', positionMode: 'FREE' }, 'TOP')).toEqual({
       ok: false,
       error: 'lane-not-allowed',
