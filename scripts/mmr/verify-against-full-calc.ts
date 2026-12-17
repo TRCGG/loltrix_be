@@ -11,6 +11,7 @@
 import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const [ecosystemPath, outPath] = process.argv.slice(2);
 if (!ecosystemPath || !outPath) {
@@ -216,7 +217,7 @@ await db.transaction(async (tx) => {
       for (const [position, entry] of Object.entries(mine)) {
         for (const [field, value] of Object.entries(entry)) {
           const other = theirs[position]?.[field];
-          if (value === other) continue;
+          if (isDeepStrictEqual(value, other)) continue;
           const diff =
             typeof value === 'number' && typeof other === 'number' ? Math.abs(value - other) : null;
           const expected =

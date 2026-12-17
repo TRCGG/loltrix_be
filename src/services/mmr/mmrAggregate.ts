@@ -175,18 +175,9 @@ export const REPORT_METRICS = [
 ] as const;
 type ReportMetric = (typeof REPORT_METRICS)[number];
 
-type Percentiles = Record<
-  | 'dpm'
-  | 'damage_dealt_per_death'
-  | 'cs_per_min'
-  | 'gold_per_min'
-  | 'exp_per_min'
-  | 'kda'
-  | 'game_n_person_contribution'
-  | 'game_impact_vs_opponent',
-  number
->;
-const STYLE_METRICS: ReadonlyArray<keyof Percentiles> = [
+type Percentiles = Record<ReportMetric, number>;
+/** 하나라도 없으면 스타일 판정을 보류하는 지표. 그 밖의 지표가 없으면 그 지표를 쓰는 규칙만 불충족이다. */
+const STYLE_METRICS: readonly ReportMetric[] = [
   'dpm',
   'damage_dealt_per_death',
   'cs_per_min',
@@ -196,6 +187,48 @@ const STYLE_METRICS: ReadonlyArray<keyof Percentiles> = [
   'game_n_person_contribution',
   'game_impact_vs_opponent',
 ];
+const RADAR_METRICS: Record<string, ReadonlyArray<readonly [string, ReportMetric]>> = {
+  TOP: [
+    ['게임 영향력', 'game_impact'],
+    ['상대 비교', 'game_impact_vs_opponent'],
+    ['분당 입힌 피해', 'dpm'],
+    ['분당 받은 피해', 'damage_taken_per_min'],
+    ['KDA', 'kda'],
+    ['분당 CS', 'cs_per_min'],
+  ],
+  JUG: [
+    ['게임 영향력', 'game_impact'],
+    ['인분', 'game_n_person_contribution'],
+    ['상대 비교', 'game_impact_vs_opponent'],
+    ['분당 골드', 'gold_per_min'],
+    ['시야 점수', 'vision_score'],
+    ['분당 CC 시간', 'cc_time_per_min'],
+  ],
+  MID: [
+    ['게임 영향력', 'game_impact'],
+    ['상대 비교', 'game_impact_vs_opponent'],
+    ['분당 입힌 피해', 'dpm'],
+    ['KDA', 'kda'],
+    ['분당 CS', 'cs_per_min'],
+    ['분당 골드', 'gold_per_min'],
+  ],
+  ADC: [
+    ['게임 영향력', 'game_impact'],
+    ['상대 비교', 'game_impact_vs_opponent'],
+    ['분당 입힌 피해', 'dpm'],
+    ['데스당 입힌 피해', 'damage_dealt_per_death'],
+    ['분당 CS', 'cs_per_min'],
+    ['분당 골드', 'gold_per_min'],
+  ],
+  SUP: [
+    ['게임 영향력', 'game_impact'],
+    ['인분', 'game_n_person_contribution'],
+    ['상대 비교', 'game_impact_vs_opponent'],
+    ['시야 점수', 'vision_score'],
+    ['분당 CC 시간', 'cc_time_per_min'],
+    ['KDA', 'kda'],
+  ],
+};
 type StyleRule = [string, (p: Percentiles) => boolean];
 
 const BASE_STYLE_RULES: StyleRule[] = [
@@ -217,6 +250,7 @@ const POSITION_STYLE_RULES: Record<string, StyleRule[]> = {
       (p) => p.cs_per_min >= 70 && p.gold_per_min >= 65 && p.game_impact_vs_opponent >= 60,
     ],
     ['한타 개입형 탑', (p) => p.dpm >= 65 && p.kda >= 65 && p.game_n_person_contribution >= 65],
+    ['전투 유지형 탑', (p) => p.kda >= 70 && p.damage_taken_per_death >= 70],
   ],
   JUG: [
     [
@@ -229,6 +263,7 @@ const POSITION_STYLE_RULES: Record<string, StyleRule[]> = {
         p.game_impact_vs_opponent >= 75 && p.game_n_person_contribution >= 65 && p.cs_per_min >= 55,
     ],
     ['파밍형 정글러', (p) => p.cs_per_min >= 75 && p.gold_per_min >= 70 && p.exp_per_min >= 70],
+    ['시야·유틸형 정글러', (p) => p.vision_score >= 70 && p.cc_time_per_min >= 70],
   ],
   MID: [
     ['로밍형 미드', (p) => p.kda >= 70 && p.game_n_person_contribution >= 70 && p.cs_per_min <= 50],
@@ -236,6 +271,7 @@ const POSITION_STYLE_RULES: Record<string, StyleRule[]> = {
       '라인 캐리형 미드',
       (p) => p.game_impact_vs_opponent >= 70 && p.dpm >= 70 && p.cs_per_min >= 55,
     ],
+    ['안정 캐리형 미드', (p) => p.damage_dealt_per_death >= 70 && p.kda >= 70],
   ],
   ADC: [
     [
@@ -246,6 +282,7 @@ const POSITION_STYLE_RULES: Record<string, StyleRule[]> = {
       '라인전 우위형 원딜',
       (p) => p.game_impact_vs_opponent >= 70 && p.cs_per_min >= 65 && p.dpm >= 65,
     ],
+    ['안정 딜링형 원딜', (p) => p.damage_dealt_per_death >= 70 && p.kda >= 70],
   ],
   SUP: [
     [
@@ -253,37 +290,100 @@ const POSITION_STYLE_RULES: Record<string, StyleRule[]> = {
       (p) => p.game_n_person_contribution >= 70 && p.kda >= 65 && p.game_impact_vs_opponent >= 60,
     ],
     ['교전 개시형 서포터', (p) => p.game_n_person_contribution >= 70 && p.dpm >= 55 && p.kda >= 55],
+    ['시야 장악형 서포터', (p) => p.vision_score >= 70 && p.cc_time_per_min >= 70],
   ],
 };
 
 const MIN_STYLE_GAMES = 20;
 const MIN_REFERENCE_USERS = 5;
+const RECENT_GAMES = 20;
 const NOT_READY = '분류 준비 상태';
 const COMPARISON_BASIS = '같은 클랜·포지션 전체';
 
 export type ReportInputRow = Pick<MmrResultRow, 'player_code' | 'position' | ReportMetric>;
+
+type ClassificationReason =
+  | 'insufficient_games'
+  | 'insufficient_reference_users'
+  | 'missing_metrics'
+  | 'no_style_match';
 
 interface PositionAggregate {
   playerCode: string;
   position: string;
   games: number;
   means: Record<ReportMetric, number>;
-  baseStyle: string;
-  positionStyle: string;
+  recentGames: number;
+  recentMeans: Record<ReportMetric, number>;
+  baseStyles: string[];
+  positionStyles: string[];
+  reason: ClassificationReason | null;
+  radarChart: Record<string, unknown> | null;
   referenceUsers: number;
 }
 
-const classify = (percentiles: Percentiles, rules: StyleRule[], fallback: string): string =>
-  rules.find(([, rule]) => rule(percentiles))?.[0] ?? fallback;
+const mean = (values: readonly number[]): number => {
+  const { sum, count } = kahanSum(values);
+  return count === 0 ? Number.NaN : sum / count;
+};
+
+const metricRecord = (valueOf: (metric: ReportMetric) => number): Record<ReportMetric, number> =>
+  Object.fromEntries(REPORT_METRICS.map((metric) => [metric, valueOf(metric)])) as Record<
+    ReportMetric,
+    number
+  >;
+
+const classifyAll = (percentiles: Percentiles, rules: StyleRule[]): string[] =>
+  rules.filter(([, rule]) => rule(percentiles)).map(([label]) => label);
 
 const percentile = (value: number, population: number[]): number => {
   if (Number.isNaN(value) || population.length === 0) return Number.NaN;
   return (population.filter((item) => item <= value).length / population.length) * 100;
 };
 
+const buildRadarChart = (
+  item: PositionAggregate,
+  percentiles: Percentiles,
+  recentPercentiles: Percentiles,
+  referencePercentiles: Percentiles,
+): Record<string, unknown> | null => {
+  const axes = RADAR_METRICS[item.position];
+  if (!axes) return null;
+  const pick = (source: Percentiles) => axes.map(([, metric]) => roundNumpy(source[metric], 2));
+  const values = pick(percentiles);
+  if (values.some(Number.isNaN)) return null;
+  const recentValues = pick(recentPercentiles);
+  const recentAvailable = item.recentGames >= RECENT_GAMES && !recentValues.some(Number.isNaN);
+  return {
+    scale_min: 0,
+    scale_max: 100,
+    labels: axes.map(([label]) => label),
+    metric_keys: axes.map(([, metric]) => metric),
+    values,
+    reference_values: pick(referencePercentiles),
+    versions: {
+      all_games: {
+        label: '전체 경기 누적 평균',
+        description: '장기간 얼마나 지속적으로 성과를 냈는지 확인합니다.',
+        game_count: item.games,
+        available: true,
+        values,
+      },
+      recent_20: {
+        label: '최근 20경기 누적 평균',
+        description: '최근 경기에서 나타나는 현재 폼을 확인합니다.',
+        game_count: item.recentGames,
+        available: recentAvailable,
+        values: recentAvailable ? recentValues : null,
+      },
+    },
+  };
+};
+
 /**
  * build_user_position_report + build_position_report_records. 입력은 한 길드·시즌의 전체 결과 행을
- * 경기 순서대로 준 것이어야 한다 — 평균의 합산 순서가 pandas groupby와 같아야 마지막 비트가 맞는다.
+ * 경기 순서대로 준 것이어야 한다 — 평균의 합산 순서가 pandas groupby와 같아야 마지막 비트가 맞고,
+ * 최근 20경기도 이 순서의 뒤쪽 20개로 자른다.
  * 반환: player_code → position_report(JSON 실수도 다른 실수 컬럼처럼 numpy 방식 둘째 자리).
  */
 export const buildPositionReports = (
@@ -299,18 +399,18 @@ export const buildPositionReports = (
 
   const aggregates: PositionAggregate[] = [];
   for (const list of groups.values()) {
-    const means = {} as Record<ReportMetric, number>;
-    for (const metric of REPORT_METRICS) {
-      const { sum, count } = kahanSum(list.map((row) => row[metric]));
-      means[metric] = count === 0 ? Number.NaN : sum / count;
-    }
+    const recent = list.slice(-RECENT_GAMES);
     aggregates.push({
       playerCode: list[0].player_code,
       position: list[0].position,
       games: list.length,
-      means,
-      baseStyle: NOT_READY,
-      positionStyle: NOT_READY,
+      means: metricRecord((metric) => mean(list.map((row) => row[metric]))),
+      recentGames: recent.length,
+      recentMeans: metricRecord((metric) => mean(recent.map((row) => row[metric]))),
+      baseStyles: [],
+      positionStyles: [],
+      reason: 'insufficient_games',
+      radarChart: null,
       referenceUsers: 0,
     });
   }
@@ -319,25 +419,40 @@ export const buildPositionReports = (
     const group = aggregates.filter((item) => item.position === position);
     const reference = group.filter((item) => item.games >= MIN_STYLE_GAMES);
     for (const item of group) item.referenceUsers = reference.length;
-    if (reference.length < MIN_REFERENCE_USERS) continue;
+    if (reference.length < MIN_REFERENCE_USERS) {
+      for (const item of reference) item.reason = 'insufficient_reference_users';
+      continue;
+    }
 
     const populations = Object.fromEntries(
-      STYLE_METRICS.map((metric) => [
+      REPORT_METRICS.map((metric) => [
         metric,
         reference.map((item) => item.means[metric]).filter((value) => !Number.isNaN(value)),
       ]),
-    ) as Record<keyof Percentiles, number[]>;
+    ) as Record<ReportMetric, number[]>;
+    const toPercentiles = (means: Record<ReportMetric, number>): Percentiles =>
+      metricRecord((metric) => percentile(means[metric], populations[metric]));
+    const referencePercentiles = metricRecord((metric) =>
+      mean(populations[metric].map((value) => percentile(value, populations[metric]))),
+    );
 
-    for (const item of reference) {
-      const percentiles = Object.fromEntries(
-        STYLE_METRICS.map((metric) => [
-          metric,
-          percentile(item.means[metric], populations[metric]),
-        ]),
-      ) as Percentiles;
-      if (Object.values(percentiles).some((value) => Number.isNaN(value))) continue;
-      item.baseStyle = classify(percentiles, BASE_STYLE_RULES, '밸런스형(기본)');
-      item.positionStyle = classify(percentiles, POSITION_STYLE_RULES[position] ?? [], NOT_READY);
+    for (const item of group) {
+      const percentiles = toPercentiles(item.means);
+      item.radarChart = buildRadarChart(
+        item,
+        percentiles,
+        toPercentiles(item.recentMeans),
+        referencePercentiles,
+      );
+      if (item.games < MIN_STYLE_GAMES) continue;
+      if (STYLE_METRICS.some((metric) => Number.isNaN(percentiles[metric]))) {
+        item.reason = 'missing_metrics';
+        continue;
+      }
+      const baseStyles = classifyAll(percentiles, BASE_STYLE_RULES);
+      item.baseStyles = baseStyles.length > 0 ? baseStyles : ['밸런스형(기본)'];
+      item.positionStyles = classifyAll(percentiles, POSITION_STYLE_RULES[position] ?? []);
+      item.reason = item.positionStyles.length > 0 ? null : 'no_style_match';
     }
   }
 
@@ -346,11 +461,17 @@ export const buildPositionReports = (
     const report = reports.get(item.playerCode) ?? {};
     const entry: Record<string, unknown> = {};
     for (const metric of REPORT_METRICS) {
-      const mean = item.means[metric];
-      entry[metric] = Number.isNaN(mean) ? null : roundNumpy(mean, 2);
+      entry[metric] = toNullable(roundNumpy(item.means[metric], 2));
     }
-    entry.base_style = item.baseStyle;
-    entry.position_style = item.positionStyle;
+    entry.base_style = item.baseStyles[0] ?? NOT_READY;
+    entry.base_styles = item.baseStyles;
+    entry.position_style = item.positionStyles[0] ?? NOT_READY;
+    entry.position_styles = item.positionStyles;
+    entry.position_style_primary = item.positionStyles[0] ?? null;
+    entry.position_style_secondary = item.positionStyles[1] ?? null;
+    entry.classification_status = item.reason === null ? 'classified' : 'preparing';
+    entry.classification_reason = item.reason;
+    entry.radar_chart = item.radarChart;
     entry.comparison_basis = COMPARISON_BASIS;
     entry.reference_users = item.referenceUsers;
     report[item.position] = entry;
