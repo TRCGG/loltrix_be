@@ -30,6 +30,7 @@ import {
   RecruitCancelView,
   RecruitConfigInput,
   RecruitDetail,
+  RecruitEntryCard,
   RecruitEntryView,
   RecruitFieldChanges,
   RecruitLogView,
@@ -45,6 +46,8 @@ import {
   RecruitTimeNotice,
   RecruitUpdateInput,
 } from '../types/recruit.js';
+import { matchParticipantService } from './matchParticipant.service.js';
+import { systemConfigService } from './systemConfig.service.js';
 import {
   closeDateAfter,
   isAllFull,
@@ -71,6 +74,8 @@ const recruitNotFound = () => fail('Recruit not found', 404, 'recruit-not-found'
 const forbidden = () => fail('You cannot manage this recruit', 403, 'recruit-forbidden');
 const closed = () => fail('This recruit is closed', 409, 'recruit-closed');
 const invalid = (message: string) => fail(message, 400, 'recruit-invalid-input');
+
+const CARD_MOST_PICKS = 3;
 
 type Config = {
   title: string;
@@ -337,6 +342,56 @@ export class RecruitService {
     const row = await this.findRecruit(guildId, id, executor);
     const entries = await this.findEntries([row.id], executor);
     return this.buildDetail(row, entries, actor, now, executor);
+  }
+
+  /**
+   * @desc 참가자 카드: 솔랭 티어와 이번 시즌 일반내전 판수·모스트 챔피언
+   */
+  async getEntryCard(guildId: string, id: number, memberId: string): Promise<RecruitEntryCard> {
+    const row = await this.findRecruit(guildId, id);
+    const entries = await this.findEntries([row.id]);
+    // 모집에 없는 디스코드 ID로 남의 롤 계정을 알아내지 못하게 한다.
+    if (!entries.some((e) => isActive(e) && e.memberId === memberId)) {
+      throw fail('Entry not found', 404, 'entry-not-found');
+    }
+    const [riotInfo, account] = await Promise.all([
+      this.loadRiotInfo([memberId]),
+      this.findLinkedAccount(memberId, db),
+    ]);
+    const riot = riotInfo.get(memberId);
+    const record = await this.loadSeasonRecord(guildId, account?.playerCode ?? null);
+    return {
+      memberId,
+      riotName: riot?.riotName ?? null,
+      riotTag: riot?.riotTag ?? null,
+      soloTier: riot?.soloTier ?? null,
+      soloDivision: riot?.soloDivision ?? null,
+      ...record,
+    };
+  }
+
+  private async loadSeasonRecord(
+    guildId: string,
+    playerCode: string | null,
+  ): Promise<Pick<RecruitEntryCard, 'games' | 'mostPicks'>> {
+    if (!playerCode) return { games: 0, mostPicks: [] };
+    const [accounts, season] = await Promise.all([
+      mainAccountMap(guildId, [playerCode]),
+      systemConfigService.getConfigOrDefault('LOL_SEASON', 'error_season'),
+    ]);
+    const main = accounts.get(playerCode) as string;
+    const [lines, { mostPicks }] = await Promise.all([
+      matchParticipantService.getLineRecord(main, season, guildId),
+      matchParticipantService.getMostPicks(main, season, guildId, 1, CARD_MOST_PICKS),
+    ]);
+    return {
+      games: lines.reduce((sum, line) => sum + line.totalCount, 0),
+      mostPicks: mostPicks.map((p) => ({
+        champName: p.champName,
+        champNameEng: p.champNameEng,
+        games: p.totalCount,
+      })),
+    };
   }
 
   private async buildDetail(

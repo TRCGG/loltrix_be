@@ -12,7 +12,7 @@ import {
   RecruitUpdateInput,
 } from '../types/recruit.js';
 
-type Params = { guildId: string; recruitId?: string; scheduleId?: string };
+type Params = { guildId: string; recruitId?: string; scheduleId?: string; memberId?: string };
 
 const paramsOf = (req: AuthRequest) => req.params as unknown as Params;
 // rejectBot·verifyAuth를 지난 요청이라 세션 멤버가 있다.
@@ -63,6 +63,17 @@ export const getRecruit = wrap(async (req, res) => {
     await actorOf(req, guildId),
   );
   return ok(res, 200, 'Recruit retrieved successfully', data);
+});
+
+/**
+ * @desc 게임모집 참가자 카드 조회
+ * @route GET /api/recruits/:guildId/:recruitId/entries/:memberId/card
+ * @access 그 클랜 멤버 (adminNormal 이상 통과)
+ */
+export const getRecruitEntryCard = wrap(async (req, res) => {
+  const { guildId, recruitId, memberId } = paramsOf(req);
+  const data = await recruitService.getEntryCard(guildId, Number(recruitId), memberId as string);
+  return ok(res, 200, 'Recruit entry card retrieved successfully', data);
 });
 
 /**
