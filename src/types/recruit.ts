@@ -118,6 +118,16 @@ export interface RecruitEntryView {
   isMe: boolean;
 }
 
+export interface RecruitEntryCard {
+  memberId: string;
+  riotName: string | null;
+  riotTag: string | null;
+  soloTier: string | null;
+  soloDivision: string | null;
+  games: number;
+  mostPicks: { champName: string | null; champNameEng: string | null; games: number }[];
+}
+
 export interface RecruitCancelView {
   memberId: string;
   displayName: string;

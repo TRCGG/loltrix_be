@@ -16,6 +16,7 @@ const apply = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const cancel = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const changeLane = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const listLogs = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const getEntryCard = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const setMatchResult = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleCreate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const scheduleList = jest.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -27,7 +28,17 @@ const isDiscordGuildMemberNow = jest.fn<(...args: unknown[]) => Promise<boolean>
 const isDiscordGuildManagerNow = jest.fn<(...args: unknown[]) => Promise<boolean>>();
 
 jest.unstable_mockModule('../services/recruit.service.js', () => ({
-  recruitService: { list, getDetail, create, apply, cancel, changeLane, listLogs, setMatchResult },
+  recruitService: {
+    list,
+    getDetail,
+    getEntryCard,
+    create,
+    apply,
+    cancel,
+    changeLane,
+    listLogs,
+    setMatchResult,
+  },
 }));
 jest.unstable_mockModule('../services/recruitSchedule.service.js', () => ({
   recruitScheduleService: { list: scheduleList, create: scheduleCreate },
@@ -257,6 +268,14 @@ describe('입력 검증', () => {
       memberId: '222',
       isManager: false,
     });
+  });
+
+  test('참가자 카드는 디스코드 ID로 조회한다', async () => {
+    const path = `/recruits/${encoded}/7/entries`;
+    expect((await send('GET', `${path}/abc/card`)).status).toBe(400);
+    expect(getEntryCard).not.toHaveBeenCalled();
+    expect((await send('GET', `${path}/333/card`)).status).toBe(200);
+    expect(getEntryCard).toHaveBeenCalledWith(GUILD, 7, '333');
   });
 
   test('제목은 30자까지', async () => {

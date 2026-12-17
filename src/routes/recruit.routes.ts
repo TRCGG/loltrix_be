@@ -13,6 +13,7 @@ import {
   deleteRecruit,
   deleteRecruitSchedule,
   getRecruit,
+  getRecruitEntryCard,
   listRecruitLogs,
   listRecruits,
   listRecruitSchedules,
@@ -101,6 +102,9 @@ export const recruitLaneSchema = z.object({
 export const recruitMatchResultSchema = z.object({
   params: recruitParams.extend({ matchKey: z.string().regex(/^[A-Z0-9-]{1,16}$/) }),
   body: z.object({ winnerTeam: z.number().int().min(1).nullable() }),
+});
+export const recruitEntryCardSchema = z.object({
+  params: recruitParams.extend({ memberId: z.string().regex(/^\d{1,64}$/) }),
 });
 export const recruitCancelSchema = z.object({
   params: recruitParams,
@@ -246,6 +250,19 @@ router.patch(
   ...member,
   validateRequest(recruitLaneSchema),
   changeRecruitLane,
+);
+
+router.get(
+  '/:guildId/:recruitId/entries/:memberId/card',
+  /* #swagger.tags = ['Recruit']
+    #swagger.summary = '게임모집 참가자 카드'
+    #swagger.description = '프로필·닉네임을 눌렀을 때 쓴다. 솔랭 티어, 이번 시즌 그 클랜 일반내전 판수(games)와 모스트 챔피언 최대 3개(mostPicks). 부캐 기록을 합친다. 올라온 리플이 없으면 0판·빈 배열. 이 모집에 신청 중인 사람만(취소했거나 신청하지 않았으면 404 entry-not-found).'
+    #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
+    #swagger.parameters['memberId'] = { in: 'path', description: '참가자 디스코드 ID', required: true, type: 'string' }
+  */
+  ...member,
+  validateRequest(recruitEntryCardSchema),
+  getRecruitEntryCard,
 );
 
 router.get(
