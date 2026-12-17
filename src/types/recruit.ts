@@ -1,13 +1,10 @@
 export const RECRUIT_TYPES = ['CUSTOM', 'FLEX', 'ARAM'] as const;
 export const RECRUIT_POSITION_MODES = ['LANE', 'FREE', 'AUTO'] as const;
-export const RECRUIT_SERIES = ['TWO', 'BO3', 'BO5'] as const;
+export const RECRUIT_SERIES = ['ONE', 'TWO', 'BO3', 'BO5'] as const;
 export const RECRUIT_BAN_PICKS = ['NORMAL', 'FEARLESS'] as const;
 export const RECRUIT_ARAM_SIZES = [5, 10] as const;
-/** 20·40명은 5인 팀으로 나눠 대진표를 만든다. */
-export const RECRUIT_CUSTOM_SIZES = [10, 20, 40] as const;
 export const RECRUIT_START_MODES = ['TIME', 'MOBASI'] as const;
 export const RECRUIT_LANES = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'] as const;
-export const RECRUIT_ANY_LANE = 'ANY';
 export const RECRUIT_TIERS = [
   'IRON',
   'BRONZE',
@@ -28,7 +25,7 @@ export type RecruitPositionMode = (typeof RECRUIT_POSITION_MODES)[number];
 export type RecruitSeries = (typeof RECRUIT_SERIES)[number];
 export type RecruitBanPick = (typeof RECRUIT_BAN_PICKS)[number];
 export type RecruitStartMode = (typeof RECRUIT_START_MODES)[number];
-export type RecruitLane = (typeof RECRUIT_LANES)[number] | typeof RECRUIT_ANY_LANE;
+export type RecruitLane = (typeof RECRUIT_LANES)[number];
 export type RecruitTier = (typeof RECRUIT_TIERS)[number];
 export type RecruitDay = (typeof RECRUIT_DAYS)[number];
 export type RecruitStatus = (typeof RECRUIT_STATUSES)[number];
@@ -47,9 +44,6 @@ export const RECRUIT_TIME_CONFLICT_MS = 2 * HOUR_MS;
 export const RECRUIT_POST_HOUR_KST = 12;
 /** 대타를 2명까지 허용한다. */
 export const RECRUIT_END_MIN_MEMBERS = 8;
-export const RECRUIT_BRACKET_TEAM_SIZE = 5;
-/** 팀당 대타를 1명까지 허용한다(10명 내전 종료 기준과 같은 비율). */
-export const RECRUIT_BRACKET_MIN_MEMBERS = 4;
 
 /** 신청자가 있으면 바꿀 수 없는 필드. 이미 신청한 사람의 자격이나 자리가 달라진다. */
 export const RECRUIT_LOCKED_FIELDS = [
@@ -73,6 +67,7 @@ export interface RecruitConfigInput {
   customSize?: number | null;
   startMode: RecruitStartMode;
   startDate?: string | null;
+  closeDate?: string | null;
   minTier?: RecruitTier | null;
   maxTier?: RecruitTier | null;
   minGames?: number | null;
@@ -87,6 +82,7 @@ export interface RecruitScheduleInput {
   positionMode: RecruitPositionMode;
   series: RecruitSeries;
   banPick: RecruitBanPick;
+  customSize?: number;
   days: RecruitDay[];
   startTime: string;
   minTier?: RecruitTier | null;
@@ -103,6 +99,13 @@ export interface MemberView {
   displayName: string;
 }
 
+/** 시작 시각이 앞뒤 2시간 안으로 겹치는, 그 사람이 신청한 다른 내전. */
+export interface RecruitTimeConflict {
+  recruitId: number;
+  title: string;
+  startDate: Date;
+}
+
 export interface RecruitEntryView {
   entryId: number;
   order: number;
@@ -114,8 +117,10 @@ export interface RecruitEntryView {
   soloTier: string | null;
   soloDivision: string | null;
   lane: RecruitLane | null;
+  mainPosition: string | null;
   applyDate: Date;
   isMe: boolean;
+  timeConflicts: RecruitTimeConflict[];
 }
 
 export interface RecruitCancelView {
@@ -160,30 +165,6 @@ export interface RecruitDetail {
   cancels: RecruitCancelView[];
   me: { entry: MyEntryView | null; canEdit: boolean; canCancelOthers: boolean };
   lockedFields: RecruitLockedField[];
-  bracket: RecruitBracketView | null;
-}
-
-export interface RecruitBracketSourceView {
-  key: string;
-  take: 'WIN' | 'LOSE';
-}
-
-export interface RecruitBracketMatchView {
-  key: string;
-  round: number;
-  room: number | null;
-  /** [0]이 teamA, [1]이 teamB 자리로 들어간다. 1판은 null. */
-  from: [RecruitBracketSourceView, RecruitBracketSourceView] | null;
-  teamA: number | null;
-  teamB: number | null;
-  winnerTeam: number | null;
-  customMatchId: string | null;
-  decidedBy: MemberView | null;
-  decideDate: Date | null;
-}
-
-export interface RecruitBracketView {
-  matches: RecruitBracketMatchView[];
 }
 
 export interface RecruitListItem {
@@ -212,6 +193,7 @@ export interface RecruitScheduleView {
   positionMode: RecruitPositionMode;
   series: RecruitSeries;
   banPick: RecruitBanPick;
+  customSize: number;
   days: RecruitDay[];
   startTime: string;
   condition: { minTier: string | null; maxTier: string | null; minGames: number };
@@ -230,10 +212,8 @@ export const RECRUIT_LOG_TYPES = [
   'CANCEL',
   'LANE_CHANGE',
   'PROMOTE',
-  'TEAM_CONFIRM',
   'CONFIRM',
-  'BRACKET_DRAW',
-  'MATCH_RESULT',
+  'REOPEN',
   'END',
   'CLOSE',
 ] as const;
@@ -247,6 +227,16 @@ export interface RecruitLogView {
   target: MemberView | null;
   detail: Record<string, unknown> | null;
   createDate: Date;
+}
+
+/** 시작 시각 변경 알림. 시각이 null이면 모바시다. */
+export interface RecruitTimeNotice {
+  guildId: string;
+  recruitId: number;
+  title: string;
+  from: Date | null;
+  to: Date | null;
+  members: { discordMemberId: string; timeConflicts: RecruitTimeConflict[] }[];
 }
 
 /** 요청 주체. 권한 판정은 라우트 쪽에서 끝내고 결과만 넘긴다. */

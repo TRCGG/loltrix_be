@@ -16,7 +16,6 @@ import {
   uniqueIndex,
   serial,
   date,
-  primaryKey,
 } from 'drizzle-orm/pg-core';
 import { sql, relations } from 'drizzle-orm';
 import type { RecruitLogType } from '../types/recruit.js';
@@ -1190,6 +1189,7 @@ export const recruitSchedule = pgTable(
     positionMode: varchar('position_mode', { length: 8 }).notNull(),
     series: varchar('series', { length: 8 }).notNull(),
     banPick: varchar('ban_pick', { length: 10 }).notNull(),
+    customSize: smallint('custom_size').notNull().default(10),
     days: varchar('days', { length: 3 }).array().notNull(),
     startTime: varchar('start_time', { length: 5 }).notNull(),
     minTier: varchar('min_tier', { length: 16 }),
@@ -1233,7 +1233,6 @@ export const recruit = pgTable(
     minGames: smallint('min_games').notNull().default(0),
     prizeGiver: varchar('prize_giver', { length: 20 }),
     prizeItem: varchar('prize_item', { length: 30 }),
-    teamCount: smallint('team_count').notNull().default(1),
     waitOpen: boolean('wait_open').notNull().default(false),
     entrySeq: integer('entry_seq').notNull().default(0),
     confirmDate: timestamp('confirm_date', { withTimezone: true }),
@@ -1300,28 +1299,3 @@ export const recruitLog = pgTable(
 );
 
 export type InsertRecruitLog = typeof recruitLog.$inferInsert;
-
-export const recruitMatch = pgTable(
-  'recruit_match',
-  {
-    recruitId: integer('recruit_id')
-      .notNull()
-      .references(() => recruit.id, { onDelete: 'cascade' }),
-    matchKey: varchar('match_key', { length: 16 }).notNull(),
-    teamA: smallint('team_a'),
-    teamB: smallint('team_b'),
-    winnerTeam: smallint('winner_team'),
-    customMatchId: varchar('custom_match_id', { length: 255 }),
-    skipMatchIds: varchar('skip_match_ids', { length: 255 }).array().notNull().default([]),
-    decidedBy: varchar('decided_by', { length: 64 }),
-    decideDate: timestamp('decide_date', { withTimezone: true }),
-  },
-  (t) => [
-    primaryKey({ columns: [t.recruitId, t.matchKey] }),
-    uniqueIndex('uq_recruit_match_custom')
-      .on(t.customMatchId)
-      .where(sql`${t.customMatchId} IS NOT NULL`),
-  ],
-);
-
-export type RecruitMatch = typeof recruitMatch.$inferSelect;

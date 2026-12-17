@@ -16,12 +16,10 @@ import {
   listRecruitLogs,
   listRecruits,
   listRecruitSchedules,
-  setRecruitMatchResult,
   updateRecruit,
   updateRecruitSchedule,
 } from '../controllers/recruit.controller.js';
 import {
-  RECRUIT_ANY_LANE,
   RECRUIT_BAN_PICKS,
   RECRUIT_CANCEL_REASON_MAX,
   RECRUIT_DAYS,
@@ -52,6 +50,8 @@ const minGames = z.number().int().min(0).max(RECRUIT_MIN_GAMES_MAX).nullish();
 const prizeGiver = z.string().trim().max(RECRUIT_PRIZE_GIVER_MAX).nullish();
 const prizeItem = z.string().trim().max(RECRUIT_PRIZE_ITEM_MAX).nullish();
 
+const customSize = z.union([z.literal(10), z.literal(20), z.literal(40)]);
+
 const recruitFields = {
   title,
   recruitType: z.enum(RECRUIT_TYPES),
@@ -59,9 +59,10 @@ const recruitFields = {
   series: z.enum(RECRUIT_SERIES).nullish(),
   banPick: z.enum(RECRUIT_BAN_PICKS).nullish(),
   aramSize: z.union([z.literal(5), z.literal(10)]).nullish(),
-  customSize: z.union([z.literal(10), z.literal(20), z.literal(40)]).nullish(),
+  customSize: customSize.nullish(),
   startMode: z.enum(RECRUIT_START_MODES),
   startDate: z.iso.datetime({ offset: true }).nullish(),
+  closeDate: z.iso.datetime({ offset: true }).nullish(),
   minTier: tier,
   maxTier: tier,
   minGames,
@@ -92,15 +93,11 @@ export const recruitUpdateSchema = z.object({
 });
 export const recruitApplySchema = z.object({
   params: recruitParams,
-  body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]).optional() }),
+  body: z.object({ lane: z.enum(RECRUIT_LANES).optional() }),
 });
 export const recruitLaneSchema = z.object({
   params: recruitParams,
-  body: z.object({ lane: z.enum([...RECRUIT_LANES, RECRUIT_ANY_LANE]) }),
-});
-export const recruitMatchResultSchema = z.object({
-  params: recruitParams.extend({ matchKey: z.string().regex(/^[A-Z0-9-]{1,16}$/) }),
-  body: z.object({ winnerTeam: z.number().int().min(1).nullable() }),
+  body: z.object({ lane: z.enum(RECRUIT_LANES) }),
 });
 export const recruitCancelSchema = z.object({
   params: recruitParams,
@@ -118,6 +115,7 @@ const scheduleFields = {
   positionMode: z.enum(RECRUIT_POSITION_MODES),
   series: z.enum(RECRUIT_SERIES),
   banPick: z.enum(RECRUIT_BAN_PICKS),
+  customSize: customSize.optional(),
   days: z
     .array(z.enum(RECRUIT_DAYS))
     .min(1)
@@ -168,7 +166,7 @@ router.post(
   '/:guildId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 만들기'
-    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·banPick 필수, customSize(10·20·40, 생략 시 10)가 10이면 series도 필수이고 20·40이면 series를 보내지 않는다. ARAM은 aramSize 필수. TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
+    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. 내전 인원 customSize는 10·20·40(생략 시 10)이고 처음부터 그만큼 자리를 연다. MOBASI는 closeDate로 종료 시각을 정할 수 있다(지금 이후, KST 오늘~모레. 생략 시 6시간 뒤, TIME이면 보내지 않는다). TIME이면 startDate 필수(지금 이후, KST 오늘~모레). 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -180,7 +178,7 @@ router.get(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 상세'
-    #swagger.description = '팀별·대기 참가자, 취소 인원, 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것. status는 OPEN(모집)·CONFIRMED(1팀이 다 참)·ENDED(리플로 종료 또는 마감), 리플로 종료됐으면 endMatchId가 있다. 20·40명 내전은 5인 팀이 4·8개이고 대기가 없으며, 정원이 다 차면 추첨한 대진표가 bracket에 나온다(추첨 전 null). 칸마다 from은 어느 칸의 승자(WIN)·패자(LOSE)가 teamA·teamB로 들어오는지이고 1판은 null.'
+    #swagger.description = '팀별·대기 참가자, 취소 인원(다시 신청한 사람은 빠지고, 한 사람은 마지막 취소만), 내 자리(me), 잠긴 필드. wait가 null이면 대기 칸이 아직 안 열린 것(한 라인, 라인이 없으면 정원이 차면 열린다). mainPosition은 롤 계정 연동 때 고른 주 라인. timeConflicts는 그 참가자가 신청한 다른 내전 중 시작 시각이 앞뒤 2시간 안으로 겹치는 것(없으면 빈 배열). 내전의 teams는 처음부터 customSize만큼(10명씩 1·2·4팀) 있고, 대기는 대타용(최대 10명, 포지션 선택이면 라인당 2명)이다. status는 OPEN(모집)·CONFIRMED(정원이 다 참. 취소로 빈자리가 남으면 다시 OPEN)·ENDED(리플로 종료 또는 마감. 확정 전에도 리플이 올라오면 종료된다), 리플로 종료됐으면 endMatchId가 있다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -192,7 +190,7 @@ router.patch(
   '/:guildId/:recruitId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 수정'
-    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·customSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 마감되면 409 recruit-closed.'
+    #swagger.description = '만든 사람과 운영진만. 신청자가 있으면 recruitType·positionMode·aramSize·customSize·minTier·maxTier·minGames는 바꿀 수 없다(409 recruit-field-locked). 시작 시각을 바꿔 다른 내전과 겹치게 돼도 신청은 그대로 두고, 바꾼 사람을 뺀 신청자 전원에게 디스코드 DM으로 알린다. 모바시는 closeDate로 종료 시각을 바꾼다(지금 이후, KST 오늘~모레. 생략하면 그대로, 시간 정하기에서 모바시로 바꾸면서 생략하면 지금부터 6시간 뒤, 시간 정하기에 보내면 400). 마감되면 409 recruit-closed.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -216,7 +214,7 @@ router.post(
   '/:guildId/:recruitId/entries',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 신청'
-    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 자랭은 선택(생략 시 ANY), 포지션 자유·자동 배정 내전과 칼바람은 보내지 않는다. 자리는 서버가 정한다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-wait-not-open, recruit-lane-full, recruit-full.'
+    #swagger.description = '롤 계정 연동 필수. 포지션 선택 내전은 lane(TOP·JUG·MID·ADC·SUP) 필수, 포지션 자유·자동 배정 내전과 자랭·칼바람은 보내지 않는다. 자리는 서버가 정한다. 낮은 번호 팀부터 채우고, 모든 팀의 그 라인(라인이 없으면 정원)이 차면 대기로 들어간다. 실패 type: recruit-closed, riot-link-required, recruit-tier-not-eligible, recruit-games-not-eligible, entry-duplicate, recruit-time-conflict, recruit-lane-full, recruit-full.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -228,7 +226,7 @@ router.post(
   '/:guildId/:recruitId/entries/cancel',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 신청 취소'
-    #swagger.description = 'reason 필수(1~50자). memberId를 생략하면 내 신청, 넣으면 운영진이 그 사람 신청을 취소한다(운영진이 아니면 403 recruit-forbidden). 확정 팀에서 빠지면 대기 칸의 같은 라인 사람이 올라온다.'
+    #swagger.description = 'reason 필수(1~50자). memberId를 생략하면 내 신청, 넣으면 운영진이 그 사람 신청을 취소한다(운영진이 아니면 403 recruit-forbidden). 팀에서 빠지면 대기 칸의 같은 라인 사람이 올라오고, 올라올 사람이 없으면 확정이 풀린다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -240,7 +238,7 @@ router.patch(
   '/:guildId/:recruitId/entries/me',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 내 라인 변경'
-    #swagger.description = '포지션 선택 내전·자랭만. 지금 있는 칸(팀 또는 대기) 안에서 바꿀 라인에 빈자리가 있을 때만 바꾸고 신청 순서는 그대로다(없으면 409 recruit-lane-full). 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라가고, 팀에서 비운 라인에는 대기 칸의 같은 라인 사람이 올라온다. 같은 라인이면 아무것도 바꾸지 않는다. 응답은 상세와 같다.'
+    #swagger.description = '포지션 선택 내전만(그 밖에는 400). 바꿀 라인에 빈자리가 있을 때만 바꾸고 신청 순서는 그대로다(없으면 409 recruit-lane-full). 같은 팀에 빈자리가 없으면 다른 팀의 빈자리로 간다. 대기에서 바꾼 라인에 팀 빈자리가 있으면 그 팀으로 올라가고, 팀에서 비운 라인에는 대기 칸의 같은 라인 사람이 올라온다. 같은 라인이면 아무것도 바꾸지 않는다. 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
@@ -252,25 +250,12 @@ router.get(
   '/:guildId/:recruitId/logs',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 참가 로그'
-    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, TEAM_CONFIRM, CONFIRM, BRACKET_DRAW, MATCH_RESULT, END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 대진표가 끝나 종료되면 END(detail 없음), 그 밖에 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
+    #swagger.description = '오래된 순. type: CREATE, SCHEDULE_POST, UPDATE, APPLY, CANCEL, LANE_CHANGE, PROMOTE, CONFIRM, REOPEN(확정이 풀려 다시 모집), END, CLOSE. actor가 null이면 서버가 한 일. 리플로 종료되면 END(detail.customMatchId), 리플 없이 마감되면 끝에 CLOSE(createDate=closeDate)가 붙는다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,
   validateRequest(recruitDetailSchema),
   listRecruitLogs,
-);
-
-router.put(
-  '/:guildId/:recruitId/bracket/:matchKey',
-  /* #swagger.tags = ['Recruit']
-    #swagger.summary = '게임모집 대진 결과 입력'
-    #swagger.description = '만든 사람과 운영진만. 20·40명 내전 대진표 한 칸의 승자 팀 번호를 정하거나 바꾸고, null이면 비운다. 마감 뒤에도 된다. 실패 type: bracket-not-found(추첨 전), bracket-match-not-found, bracket-match-not-ready(두 팀이 아직 안 정해짐), bracket-match-locked(다음 칸 결과가 이미 남), recruit-invalid-input(두 팀이 아닌 번호). 응답은 상세와 같다.'
-    #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
-    #swagger.parameters['matchKey'] = { in: 'path', description: 'R1-1~R1-4, WIN·LOSE(20명), WIN-A·WIN-B·LOSE-A·LOSE-B·WIN-WIN·WIN-LOSE·LOSE-WIN(40명)', required: true, type: 'string' }
-  */
-  ...member,
-  validateRequest(recruitMatchResultSchema),
-  setRecruitMatchResult,
 );
 
 const manager = [
@@ -297,7 +282,7 @@ recruitScheduleRoutes.post(
   '/:guildId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '정기 내전 만들기'
-    #swagger.description = '운영진만. days(MON~SUN, 시작일 기준)와 startTime(KST HH:mm). 글은 시작일 12:00 KST(시작이 12시 전이면 전날 12:00)에 올라온다. 이번 회차 올림 시각이 이미 지났으면 바로 올린다.'
+    #swagger.description = '운영진만. days(MON~SUN, 시작일 기준)와 startTime(KST HH:mm). customSize는 10·20·40(생략 시 10). 글은 시작일 12:00 KST(시작이 12시 전이면 전날 12:00)에 올라온다. 이번 회차 올림 시각이 이미 지났으면 바로 올린다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...manager,

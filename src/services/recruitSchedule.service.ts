@@ -12,7 +12,7 @@ import {
   RecruitSeries,
 } from '../types/recruit.js';
 import { insertRecruitLogs, recruitService } from './recruit.service.js';
-import { closeDateOf, dueOccurrence, isTierRangeValid, nextOccurrence } from './recruitRules.js';
+import { closeDateAfter, dueOccurrence, isTierRangeValid, nextOccurrence } from './recruitRules.js';
 
 const notFound = () =>
   new BusinessError('Recruit schedule not found', 404, {
@@ -55,6 +55,7 @@ export class RecruitScheduleService {
         positionMode: row.positionMode as RecruitPositionMode,
         series: row.series as RecruitSeries,
         banPick: row.banPick as RecruitBanPick,
+        customSize: row.customSize,
         days: row.days as RecruitDay[],
         startTime: row.startTime,
         condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
@@ -87,9 +88,10 @@ export class RecruitScheduleService {
         positionMode: row.positionMode,
         series: row.series,
         banPick: row.banPick,
+        customSize: row.customSize,
         startMode: 'TIME',
         startDate: occurrence.startDate,
-        closeDate: closeDateOf('TIME', occurrence.startDate, now),
+        closeDate: closeDateAfter(occurrence.startDate),
         minTier: row.minTier,
         maxTier: row.maxTier,
         minGames: row.minGames,
@@ -146,6 +148,7 @@ export class RecruitScheduleService {
           positionMode: input.positionMode,
           series: input.series,
           banPick: input.banPick,
+          customSize: input.customSize,
           days: input.days,
           startTime: input.startTime,
           minTier: input.minTier ?? null,
