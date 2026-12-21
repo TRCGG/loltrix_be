@@ -58,7 +58,7 @@ export class RecruitScheduleService {
         customSize: row.customSize,
         days: row.days as RecruitDay[],
         startTime: row.startTime,
-        condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
+        condition: { minTier: row.minTier, maxTier: row.maxTier },
         prize:
           row.prizeGiver || row.prizeItem ? { giver: row.prizeGiver, item: row.prizeItem } : null,
         isActive: row.isActive,
@@ -94,7 +94,6 @@ export class RecruitScheduleService {
         closeDate: closeDateAfter(occurrence.startDate),
         minTier: row.minTier,
         maxTier: row.maxTier,
-        minGames: row.minGames,
         prizeGiver: row.prizeGiver,
         prizeItem: row.prizeItem,
         createdBy: row.createdBy,
@@ -153,7 +152,6 @@ export class RecruitScheduleService {
           startTime: input.startTime,
           minTier: input.minTier ?? null,
           maxTier: input.maxTier ?? null,
-          minGames: input.minGames ?? 0,
           prizeGiver: input.prizeGiver ?? null,
           prizeItem: input.prizeItem ?? null,
           createdBy: memberId,
@@ -184,7 +182,7 @@ export class RecruitScheduleService {
       (Object.keys(input) as (keyof RecruitScheduleUpdateInput)[]).forEach((key) => {
         const value = input[key];
         if (value === undefined) return;
-        (set as Record<string, unknown>)[key] = key === 'minGames' ? (value ?? 0) : value;
+        (set as Record<string, unknown>)[key] = value;
       });
       const [updated] =
         Object.keys(set).length > 0

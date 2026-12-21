@@ -34,13 +34,15 @@ export const RECRUIT_TITLE_MAX = 30;
 export const RECRUIT_PRIZE_GIVER_MAX = 20;
 export const RECRUIT_PRIZE_ITEM_MAX = 30;
 export const RECRUIT_CANCEL_REASON_MAX = 50;
-export const RECRUIT_MIN_GAMES_MAX = 999;
 export const RECRUIT_LIST_DEFAULT_LIMIT = 20;
 export const RECRUIT_LIST_MAX_LIMIT = 50;
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const RECRUIT_CLOSE_AFTER_MS = 6 * HOUR_MS;
 export const RECRUIT_TIME_CONFLICT_MS = 2 * HOUR_MS;
+/** 시작 날짜는 오늘 포함 14일, 모바시 종료 시각은 모레까지 고를 수 있다. */
+export const RECRUIT_START_DATE_DAYS = 14;
+export const RECRUIT_CLOSE_DATE_DAYS = 3;
 export const RECRUIT_POST_HOUR_KST = 12;
 /** 대타를 2명까지 허용한다. */
 export const RECRUIT_END_MIN_MEMBERS = 8;
@@ -53,7 +55,6 @@ export const RECRUIT_LOCKED_FIELDS = [
   'customSize',
   'minTier',
   'maxTier',
-  'minGames',
 ] as const;
 export type RecruitLockedField = (typeof RECRUIT_LOCKED_FIELDS)[number];
 
@@ -70,7 +71,6 @@ export interface RecruitConfigInput {
   closeDate?: string | null;
   minTier?: RecruitTier | null;
   maxTier?: RecruitTier | null;
-  minGames?: number | null;
   prizeGiver?: string | null;
   prizeItem?: string | null;
 }
@@ -87,7 +87,6 @@ export interface RecruitScheduleInput {
   startTime: string;
   minTier?: RecruitTier | null;
   maxTier?: RecruitTier | null;
-  minGames?: number | null;
   prizeGiver?: string | null;
   prizeItem?: string | null;
 }
@@ -99,7 +98,7 @@ export interface MemberView {
   displayName: string;
 }
 
-/** 시작 시각이 앞뒤 2시간 안으로 겹치는, 그 사람이 신청한 다른 내전. */
+/** 시작 시각이 앞뒤 2시간 안으로 겹치는, 그 사람이 신청한 다른 모집. */
 export interface RecruitTimeConflict {
   recruitId: number;
   title: string;
@@ -167,7 +166,7 @@ export interface RecruitDetail {
   status: RecruitStatus;
   confirmDate: Date | null;
   endMatchId: string | null;
-  condition: { minTier: string | null; maxTier: string | null; minGames: number };
+  condition: { minTier: string | null; maxTier: string | null };
   prize: { giver: string | null; item: string | null } | null;
   createdBy: MemberView;
   teams: { teamNo: number; isFull: boolean; entries: RecruitEntryView[] }[];
@@ -183,6 +182,9 @@ export interface RecruitListItem {
   scheduleId: number | null;
   recruitType: RecruitType;
   positionMode: RecruitPositionMode | null;
+  series: RecruitSeries | null;
+  banPick: RecruitBanPick | null;
+  aramSize: number | null;
   customSize: number | null;
   startMode: RecruitStartMode;
   startDate: Date | null;
@@ -191,11 +193,23 @@ export interface RecruitListItem {
   status: RecruitStatus;
   confirmDate: Date | null;
   endMatchId: string | null;
+  condition: { minTier: string | null; maxTier: string | null };
+  prize: { giver: string | null; item: string | null } | null;
   entryCount: number;
+  waitCount: number;
   fullTeamCount: number;
   capacity: number;
   myEntry: { teamNo: number | null; lane: RecruitLane | null } | null;
+  myTimeConflicts: RecruitTimeConflict[];
+  applyBlock: RecruitApplyBlock | null;
 }
+
+/** 신청 API가 돌려줄 실패 type과 같다. */
+export type RecruitApplyBlock =
+  | 'riot-link-required'
+  | 'recruit-tier-not-eligible'
+  | 'recruit-time-conflict'
+  | 'recruit-full';
 
 export interface RecruitScheduleView {
   id: number;
@@ -206,7 +220,7 @@ export interface RecruitScheduleView {
   customSize: number;
   days: RecruitDay[];
   startTime: string;
-  condition: { minTier: string | null; maxTier: string | null; minGames: number };
+  condition: { minTier: string | null; maxTier: string | null };
   prize: { giver: string | null; item: string | null } | null;
   isActive: boolean;
   createdBy: MemberView;

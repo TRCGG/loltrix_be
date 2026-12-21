@@ -95,6 +95,12 @@ export const placeEntry = (
   return { ok: true, teamNo: null };
 };
 
+/** 어느 라인으로든 신청해서 들어갈 자리(팀이나 대기)가 있는지. */
+export const hasOpenSeat = (layout: RecruitLayout, entries: SeatedEntry[]): boolean =>
+  (layout.byLane ? [...RECRUIT_LANES] : [null]).some(
+    (lane) => placeEntry(layout, entries, lane).ok,
+  );
+
 export const pickPromotion = (
   layout: RecruitLayout,
   activeEntries: SeatedEntry[],
@@ -184,10 +190,10 @@ const kstDayOf = (ms: number): RecruitDay => {
   return RECRUIT_DAYS[(sundayFirst + 6) % 7];
 };
 
-/** 시작 시각과 모바시 종료 시각은 지금 이후, KST로 오늘·내일·모레 안이어야 한다. */
-export const isDateAllowed = (date: Date, now: Date): boolean => {
+/** 지금 이후이고, KST로 오늘부터 세어 days일 안이어야 한다. */
+export const isDateAllowed = (date: Date, now: Date, days: number): boolean => {
   if (date.getTime() <= now.getTime()) return false;
-  return date.getTime() < kstMidnight(now.getTime()) + 3 * DAY_MS;
+  return date.getTime() < kstMidnight(now.getTime()) + days * DAY_MS;
 };
 
 const parseStartTime = (startTime: string) => {

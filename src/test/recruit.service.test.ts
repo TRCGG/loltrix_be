@@ -160,7 +160,6 @@ describe('확정과 풀림', () => {
     closeDate: new Date('2026-12-18T18:00:00Z'),
     confirmDate: null,
     endMatchId: null,
-    minGames: 0,
     waitOpen: false,
     entrySeq: 30,
     createdBy: 'owner',
@@ -297,6 +296,190 @@ describe('endByReplays', () => {
     expect(await recruitService.endByReplays()).toEqual({ ended: 0, failed: 1 });
     db.transaction = transaction;
     error.mockRestore();
+  });
+});
+
+describe('시작·종료 시각 범위', () => {
+  // KST 2026-12-05 15:00. 시작은 12-18까지(14일), 모바시 종료는 12-07까지(오늘·내일·모레).
+  const now = new Date('2026-12-05T06:00:00Z');
+  const createWith = (input: Record<string, unknown>) => {
+    rows = {
+      recruit: [
+        [
+          {
+            id: 9,
+            guildId: 'g1',
+            title: '내전',
+            scheduleId: null,
+            recruitType: 'CUSTOM',
+            positionMode: 'LANE',
+            series: 'BO3',
+            banPick: 'NORMAL',
+            aramSize: null,
+            customSize: 10,
+            startMode: 'TIME',
+            startDate: null,
+            closeDate: new Date('2026-12-05T12:00:00Z'),
+            confirmDate: null,
+            endMatchId: null,
+            minTier: null,
+            maxTier: null,
+            prizeGiver: null,
+            prizeItem: null,
+            waitOpen: false,
+            entrySeq: 0,
+            createdBy: 'owner',
+          },
+        ],
+      ],
+    };
+    return recruitService.create(
+      'g1',
+      { ...custom, ...input } as never,
+      {
+        memberId: 'owner',
+        isManager: false,
+      },
+      now,
+    );
+  };
+  const invalidInput = { status: 400, type: 'recruit-invalid-input' };
+
+  test('시작 날짜는 오늘 포함 14일 안이다', async () => {
+    const time = { startMode: 'TIME' };
+    await expect(createWith({ ...time, startDate: '2026-12-18T14:59:00Z' })).resolves.toBeTruthy();
+    await expect(createWith({ ...time, startDate: '2026-12-18T15:00:00Z' })).rejects.toMatchObject(
+      invalidInput,
+    );
+  });
+
+  test('모바시 종료 시각은 모레까지다', async () => {
+    await expect(createWith({ closeDate: '2026-12-07T14:59:00Z' })).resolves.toBeTruthy();
+    await expect(createWith({ closeDate: '2026-12-07T15:00:00Z' })).rejects.toMatchObject(
+      invalidInput,
+    );
+  });
+});
+
+describe('list', () => {
+  const now = new Date('2026-12-18T12:00:00Z');
+  const recruitRow = (id: number, extra: Record<string, unknown>) => ({
+    id,
+    guildId: 'g1',
+    title: `모집${id}`,
+    scheduleId: null,
+    recruitType: 'CUSTOM',
+    positionMode: 'FREE',
+    series: 'ONE',
+    banPick: 'NORMAL',
+    aramSize: null,
+    customSize: 10,
+    startMode: 'TIME',
+    startDate: null as Date | null,
+    closeDate: new Date('2026-12-19T00:00:00Z'),
+    confirmDate: null,
+    endMatchId: null,
+    minTier: null,
+    maxTier: null,
+    prizeGiver: null,
+    prizeItem: null,
+    ...extra,
+  });
+  const at = (hour: number) => new Date(`2026-12-18T${hour}:00:00Z`);
+  const mine = recruitRow(1, { startDate: at(13) });
+  const flexGold = recruitRow(2, {
+    recruitType: 'FLEX',
+    positionMode: null,
+    series: null,
+    banPick: null,
+    customSize: null,
+    startDate: at(14),
+    minTier: 'GOLD',
+  });
+  const aramFull = recruitRow(3, {
+    recruitType: 'ARAM',
+    positionMode: null,
+    series: null,
+    banPick: null,
+    customSize: null,
+    aramSize: 5,
+    startDate: at(15),
+  });
+  const mobasi = recruitRow(4, { startMode: 'MOBASI', prizeItem: '치킨' });
+  const later = recruitRow(5, { startDate: at(14) });
+  const entry = (id: number, recruitId: number, memberId: string, teamNo: number | null) => ({
+    id,
+    recruitId,
+    memberId,
+    lane: null,
+    teamNo,
+    seq: id,
+    applyDate: now,
+    cancelDate: null,
+    cancelReason: null,
+    cancelledBy: null,
+  });
+  const entries = [
+    entry(1, 1, 'me', 1),
+    ...Array.from({ length: 10 }, (_, i) => entry(10 + i, 5, `u${i}`, 1)),
+    entry(20, 5, 'w1', null),
+    ...Array.from({ length: 5 }, (_, i) => entry(30 + i, 3, `a${i}`, 1)),
+  ];
+  const listAs = (link: unknown[]) => {
+    rows = {
+      recruit: [[mine, flexGold, aramFull, mobasi, later]],
+      recruit_entry: [entries],
+      riot_link: [link],
+    };
+    return recruitService.list('g1', 'open', 20, 'me', now);
+  };
+  const byId = <T extends { id: number }>(items: T[], id: number) => items.find((i) => i.id === id);
+
+  test('신청 가능 여부는 신청 API 검사 순서(연동·티어·겹침·자리)를 따른다', async () => {
+    const items = await listAs([{ soloTier: 'SILVER', playerCode: null }]);
+    expect(items.map((i) => [i.id, i.applyBlock])).toEqual([
+      [1, null],
+      [2, 'recruit-tier-not-eligible'],
+      [3, 'recruit-full'],
+      [4, null],
+      [5, 'recruit-time-conflict'],
+    ]);
+  });
+
+  test('겹침은 내가 신청한 다른 모집 중 시작이 2시간 안인 것이고, 모바시는 보지 않는다', async () => {
+    const items = await listAs([{ soloTier: 'SILVER', playerCode: null }]);
+    expect(byId(items, 1)?.myTimeConflicts).toEqual([]);
+    expect(byId(items, 5)?.myTimeConflicts).toEqual([
+      { recruitId: 1, title: '모집1', startDate: at(13) },
+    ]);
+    expect(byId(items, 3)?.myTimeConflicts).toEqual([]);
+    expect(byId(items, 4)?.myTimeConflicts).toEqual([]);
+  });
+
+  test('연동하지 않았으면 신청하지 않은 열린 모집은 모두 riot-link-required다', async () => {
+    const items = await listAs([]);
+    expect(items.map((i) => i.applyBlock)).toEqual([
+      null,
+      'riot-link-required',
+      'riot-link-required',
+      'riot-link-required',
+      'riot-link-required',
+    ]);
+  });
+
+  test('경기 방식·조건·상품과 대기 인원을 함께 준다', async () => {
+    const items = await listAs([{ soloTier: 'SILVER', playerCode: null }]);
+    expect(byId(items, 5)).toMatchObject({ entryCount: 11, waitCount: 1, fullTeamCount: 1 });
+    expect(byId(items, 2)).toMatchObject({
+      series: null,
+      condition: { minTier: 'GOLD', maxTier: null },
+      prize: null,
+    });
+    expect(byId(items, 4)).toMatchObject({
+      series: 'ONE',
+      banPick: 'NORMAL',
+      prize: { giver: null, item: '치킨' },
+    });
   });
 });
 
