@@ -2,6 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import {
   closeDateAfter,
   dueOccurrence,
+  hasOpenSeat,
   isAllFull,
   isDateAllowed,
   isTierEligible,
@@ -103,6 +104,19 @@ describe('isAllFull', () => {
     expect(isAllFull(laneCustom, fullTeams(2))).toBe(true);
     expect(isAllFull(flex, seats(1, 5))).toBe(true);
     expect(isAllFull(aram10, seats(1, 5))).toBe(false);
+  });
+});
+
+describe('hasOpenSeat', () => {
+  test('어느 라인이든 팀이나 대기에 자리가 하나라도 있으면 들어갈 수 있다', () => {
+    const topWaitFull = [...fullTeams(2), ...seats(null, 2, 'TOP')];
+    expect(hasOpenSeat(laneCustom, topWaitFull)).toBe(true);
+    const waitFull = [...fullTeams(2), ...LANES.flatMap((lane) => seats(null, 2, lane))];
+    expect(hasOpenSeat(laneCustom, waitFull)).toBe(false);
+    expect(hasOpenSeat(freeCustom, [...fullTeams(2), ...seats(null, 9)])).toBe(true);
+    expect(hasOpenSeat(freeCustom, [...fullTeams(2), ...seats(null, 10)])).toBe(false);
+    expect(hasOpenSeat(flex, seats(1, 4))).toBe(true);
+    expect(hasOpenSeat(flex, seats(1, 5))).toBe(false);
   });
 });
 
@@ -250,10 +264,13 @@ describe('isTierEligible', () => {
 const now = new Date('2026-12-05T06:00:00.000Z');
 
 describe('시작 시각·마감', () => {
-  test('KST 오늘~모레, 지금 이후만 된다', () => {
-    expect(isDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now)).toBe(false);
-    expect(isDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now)).toBe(true);
-    expect(isDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now)).toBe(false);
+  test('지금 이후이고 KST 오늘부터 days일 안만 된다', () => {
+    expect(isDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now, 3)).toBe(false);
+    expect(isDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now, 3)).toBe(true);
+    expect(isDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now, 3)).toBe(false);
+    // 14일: 12-05(토)부터 12-18(금) 23:59 KST까지
+    expect(isDateAllowed(new Date('2026-12-18T14:59:00.000Z'), now, 14)).toBe(true);
+    expect(isDateAllowed(new Date('2026-12-18T15:00:00.000Z'), now, 14)).toBe(false);
   });
   test('마감 기본값은 6시간 뒤다', () => {
     const start = new Date('2026-12-05T12:00:00.000Z');

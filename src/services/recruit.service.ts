@@ -1,10 +1,8 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm';
 import { db, DbOrTx } from '../database/connectionPool.js';
 import {
-  customMatch,
   discordGuildMember,
   discordMember,
-  matchParticipant,
   InsertRecruitLog,
   Recruit,
   recruit,
@@ -15,7 +13,7 @@ import {
   riotLink,
   riotPuuidMap,
 } from '../database/schema.js';
-import { mainAccountMap, subAccountLink } from '../database/subAccountLink.js';
+import { mainAccountMap } from '../database/subAccountLink.js';
 import { BusinessError } from '../types/error.js';
 import { botNotifyService } from './botNotify.service.js';
 import {
@@ -24,8 +22,11 @@ import {
   MyEntryView,
   RECRUIT_END_MIN_MEMBERS,
   RECRUIT_LOCKED_FIELDS,
+  RECRUIT_CLOSE_DATE_DAYS,
+  RECRUIT_START_DATE_DAYS,
   RECRUIT_TIME_CONFLICT_MS,
   RecruitActor,
+  RecruitApplyBlock,
   RecruitBanPick,
   RecruitCancelView,
   RecruitConfigInput,
@@ -50,6 +51,7 @@ import { matchParticipantService } from './matchParticipant.service.js';
 import { systemConfigService } from './systemConfig.service.js';
 import {
   closeDateAfter,
+  hasOpenSeat,
   isAllFull,
   isDateAllowed,
   isFull,
@@ -91,7 +93,6 @@ type Config = {
   closeDate: Date | null;
   minTier: string | null;
   maxTier: string | null;
-  minGames: number;
   prizeGiver: string | null;
   prizeItem: string | null;
 };
@@ -128,7 +129,6 @@ export const resolveConfig = (
       merged.startMode === 'MOBASI' ? (merged.closeDate ?? null) : drop('closeDate', 'for TIME'),
     minTier: merged.minTier ?? null,
     maxTier: merged.maxTier ?? null,
-    minGames: merged.minGames ?? 0,
     prizeGiver: merged.prizeGiver ?? null,
     prizeItem: merged.prizeItem ?? null,
   };
@@ -156,15 +156,15 @@ const toConfigPatch = (input: RecruitUpdateInput): Partial<Config> => {
     if (key === 'startDate') patch.startDate = value ? new Date(value as string) : null;
     else if (key === 'closeDate') {
       if (value) patch.closeDate = new Date(value as string);
-    } else if (key === 'minGames') patch.minGames = (value as number | null) ?? 0;
-    else (patch as Record<string, unknown>)[key] = value;
+    } else (patch as Record<string, unknown>)[key] = value;
   });
   return patch;
 };
 
 const assertDateAllowed = (key: 'startDate' | 'closeDate', date: Date | null, now: Date) => {
-  if (date && !isDateAllowed(date, now)) {
-    throw invalid(`${key} must be later than now and within the day after tomorrow (KST)`);
+  const days = key === 'startDate' ? RECRUIT_START_DATE_DAYS : RECRUIT_CLOSE_DATE_DAYS;
+  if (date && !isDateAllowed(date, now, days)) {
+    throw invalid(`${key} must be later than now and within ${days} days from today (KST)`);
   }
 };
 
@@ -184,7 +184,6 @@ const configOf = (r: Recruit): Config => ({
   closeDate: r.startMode === 'MOBASI' ? r.closeDate : null,
   minTier: r.minTier,
   maxTier: r.maxTier,
-  minGames: r.minGames,
   prizeGiver: r.prizeGiver,
   prizeItem: r.prizeItem,
 });
@@ -219,6 +218,28 @@ const statusOf = (r: Pick<Recruit, 'closeDate' | 'confirmDate'>, now: Date): Rec
 };
 
 const isActive = (e: RecruitEntry) => e.cancelDate === null;
+
+const prizeOf = (r: Recruit) =>
+  r.prizeGiver || r.prizeItem ? { giver: r.prizeGiver, item: r.prizeItem } : null;
+
+/** findTimeConflicts와 같은 기준을 이미 읽은 열린 모집 안에서 계산한다. */
+const conflictsAmong = (row: Recruit, others: Recruit[], now: Date): RecruitTimeConflict[] => {
+  if (row.startMode !== 'TIME' || !row.startDate || isClosedAt(row, now)) return [];
+  const start = row.startDate.getTime();
+  return others
+    .filter(
+      (o) =>
+        o.id !== row.id &&
+        o.startMode === 'TIME' &&
+        o.startDate !== null &&
+        !isClosedAt(o, now) &&
+        Math.abs(o.startDate.getTime() - start) < RECRUIT_TIME_CONFLICT_MS,
+    )
+    .sort(
+      (a, b) => (a.startDate as Date).getTime() - (b.startDate as Date).getTime() || a.id - b.id,
+    )
+    .map((o) => ({ recruitId: o.id, title: o.title, startDate: o.startDate as Date }));
+};
 
 const seated = (entries: RecruitEntry[]): SeatedEntry[] =>
   entries.filter(isActive).map((e) => ({ id: e.id, teamNo: e.teamNo, lane: e.lane, seq: e.seq }));
@@ -483,9 +504,8 @@ export class RecruitService {
       status: statusOf(row, now),
       confirmDate: row.confirmDate,
       endMatchId: row.endMatchId,
-      condition: { minTier: row.minTier, maxTier: row.maxTier, minGames: row.minGames },
-      prize:
-        row.prizeGiver || row.prizeItem ? { giver: row.prizeGiver, item: row.prizeItem } : null,
+      condition: { minTier: row.minTier, maxTier: row.maxTier },
+      prize: prizeOf(row),
       createdBy: memberView(row.createdBy),
       teams,
       wait:
@@ -503,7 +523,8 @@ export class RecruitService {
   }
 
   /**
-   * @desc 모집 목록 조회. open은 시작 시각 순(모바시는 만든 시각), closed는 최근 마감 순
+   * @desc 모집 목록 조회. open은 시작 시각 순(모바시는 만든 시각), closed는 최근 마감 순.
+   * 신청 가능 여부(applyBlock)는 신청 API의 검사 순서를 따른다
    */
   async list(
     guildId: string,
@@ -525,7 +546,14 @@ export class RecruitService {
             .where(and(eq(recruit.guildId, guildId), lte(recruit.closeDate, now)))
             .orderBy(desc(recruit.closeDate), desc(recruit.id))
             .limit(limit);
-    const entries = (await this.findEntries(rows.map((r) => r.id))).filter(isActive);
+    const [entries, account] = await Promise.all([
+      this.findEntries(rows.map((r) => r.id)).then((all) => all.filter(isActive)),
+      status === 'open' ? this.findLinkedAccount(memberId, db) : null,
+    ]);
+    // 열린 목록에는 그 클랜의 마감 전 모집이 모두 있으므로 겹침을 추가 조회 없이 계산한다.
+    const myRecruits = rows.filter((r) =>
+      entries.some((e) => e.recruitId === r.id && e.memberId === memberId),
+    );
 
     return rows.map((row) => {
       const layout = layoutOf(row);
@@ -536,12 +564,23 @@ export class RecruitService {
       for (let teamNo = 1; teamNo <= layout.teamCount; teamNo += 1) {
         if (isFull(layout, seats, teamNo)) fullTeamCount += 1;
       }
+      const myTimeConflicts = conflictsAmong(row, myRecruits, now);
+      const applyBlock = (): RecruitApplyBlock | null => {
+        if (mine || isClosedAt(row, now)) return null;
+        if (!account) return 'riot-link-required';
+        if (!isTierEligible(row, account.soloTier)) return 'recruit-tier-not-eligible';
+        if (myTimeConflicts.length > 0) return 'recruit-time-conflict';
+        return hasOpenSeat(layout, seats) ? null : 'recruit-full';
+      };
       return {
         id: row.id,
         title: row.title,
         scheduleId: row.scheduleId,
         recruitType: row.recruitType as RecruitType,
         positionMode: row.positionMode as RecruitPositionMode | null,
+        series: row.series as RecruitSeries | null,
+        banPick: row.banPick as RecruitBanPick | null,
+        aramSize: row.aramSize,
         customSize: customSizeOf(row),
         startMode: row.startMode as RecruitStartMode,
         startDate: row.startDate,
@@ -550,10 +589,15 @@ export class RecruitService {
         status: statusOf(row, now),
         confirmDate: row.confirmDate,
         endMatchId: row.endMatchId,
+        condition: { minTier: row.minTier, maxTier: row.maxTier },
+        prize: prizeOf(row),
         entryCount: own.length,
+        waitCount: own.filter((e) => e.teamNo === null).length,
         fullTeamCount,
         capacity: layout.capacity,
         myEntry: mine ? { teamNo: mine.teamNo, lane: mine.lane as RecruitLane | null } : null,
+        myTimeConflicts,
+        applyBlock: applyBlock(),
       };
     });
   }
@@ -678,27 +722,6 @@ export class RecruitService {
     return { id: row.id };
   }
 
-  /** @desc 연동 계정의 그 클랜 일반내전 판수. 같은 클랜에 연결된 부캐 기록도 합친다. */
-  async countCustomGames(guildId: string, playerCode: string | null, executor: DbOrTx = db) {
-    if (!playerCode) return 0;
-    const main = (await mainAccountMap(guildId, [playerCode], executor)).get(playerCode) as string;
-    const link = subAccountLink('recruit_games_link', guildId, matchParticipant.playerCode);
-    const [row] = await executor
-      .select({ count: sql<number>`COUNT(DISTINCT ${customMatch.id})::int` })
-      .from(matchParticipant)
-      .innerJoin(customMatch, eq(customMatch.id, matchParticipant.customMatchId))
-      .where(
-        and(
-          eq(customMatch.guildId, guildId),
-          eq(customMatch.gameType, '1'),
-          eq(customMatch.isDeleted, false),
-          eq(matchParticipant.isDeleted, false),
-          link.isPlayer(main),
-        ),
-      );
-    return row?.count ?? 0;
-  }
-
   private async findLinkedAccount(memberId: string, executor: DbOrTx) {
     const [row] = await executor
       .select({ soloTier: riotLink.soloTier, playerCode: riotAccount.playerCode })
@@ -736,16 +759,6 @@ export class RecruitService {
       if (!account) throw fail('Link your Riot account first', 403, 'riot-link-required');
       if (!isTierEligible(row, account.soloTier)) {
         throw fail('Your solo tier does not meet the condition', 403, 'recruit-tier-not-eligible');
-      }
-      if (row.minGames > 0) {
-        const games = await this.countCustomGames(guildId, account.playerCode, tx);
-        if (games < row.minGames) {
-          throw fail(
-            `Requires ${row.minGames} custom games in this clan (you have ${games})`,
-            403,
-            'recruit-games-not-eligible',
-          );
-        }
       }
 
       const entries = await this.findEntries([row.id], tx);
@@ -809,7 +822,8 @@ export class RecruitService {
   }
 
   /**
-   * @desc 사람마다 시간이 겹치는 다른 내전. 이 모집이나 상대 모집이 종료됐으면 겹침으로 보지 않는다
+   * @desc 사람마다 시작 시각이 겹치는 다른 모집(종류 무관). 모바시는 시작 시각이 없어 보지 않고,
+   * 이 모집이나 상대 모집이 종료됐으면 겹침으로 보지 않는다
    */
   private async findTimeConflicts(
     row: Recruit,
@@ -818,8 +832,12 @@ export class RecruitService {
     executor: DbOrTx,
   ): Promise<Map<string, RecruitTimeConflict[]>> {
     const conflicts = new Map<string, RecruitTimeConflict[]>();
-    const isTimedCustom = row.recruitType === 'CUSTOM' && row.startMode === 'TIME';
-    if (!isTimedCustom || !row.startDate || isClosedAt(row, now) || memberIds.length === 0) {
+    if (
+      row.startMode !== 'TIME' ||
+      !row.startDate ||
+      isClosedAt(row, now) ||
+      memberIds.length === 0
+    ) {
       return conflicts;
     }
     const start = row.startDate.getTime();
@@ -838,7 +856,6 @@ export class RecruitService {
           isNull(recruitEntry.cancelDate),
           eq(recruit.guildId, row.guildId),
           ne(recruit.id, row.id),
-          eq(recruit.recruitType, 'CUSTOM'),
           eq(recruit.startMode, 'TIME'),
           gt(recruit.closeDate, now),
           gt(recruit.startDate, new Date(start - RECRUIT_TIME_CONFLICT_MS)),
