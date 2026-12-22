@@ -79,6 +79,15 @@ export const verifyRiotLink = handle<RiotLinkView>(async (req) => ({
 }));
 
 /**
+ * @desc 진행 중인 아이콘 인증 취소
+ * @route DELETE /api/me/riot-link/challenge
+ */
+export const cancelRiotLinkChallenge = handle<null>(async (req) => {
+  await riotLinkService.cancelChallenge(memberId(req));
+  return { status: 200, message: 'Verification cancelled', data: null };
+});
+
+/**
  * @desc 포지션 변경
  * @route PATCH /api/me/riot-link
  */

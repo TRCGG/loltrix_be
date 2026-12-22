@@ -12,6 +12,7 @@ const lookup = jest.fn<(memberId: string, input: unknown) => Promise<unknown>>()
 const createChallenge = jest.fn<(memberId: string, input: unknown) => Promise<unknown>>();
 const verify = jest.fn<(memberId: string) => Promise<unknown>>();
 const updatePositions = jest.fn<(memberId: string, input: unknown) => Promise<unknown>>();
+const cancelChallenge = jest.fn<(memberId: string) => Promise<void>>();
 const unlink = jest.fn<(memberId: string) => Promise<void>>();
 const adminUnlink = jest.fn<(input: unknown) => Promise<unknown>>();
 const rankByRiotId = jest.fn<(input: unknown) => Promise<unknown>>();
@@ -24,6 +25,7 @@ jest.unstable_mockModule('../services/riotLink.service.js', () => ({
     createChallenge,
     verify,
     updatePositions,
+    cancelChallenge,
     unlink,
     adminUnlink,
     rankByRiotId,
@@ -79,6 +81,7 @@ beforeEach(() => {
     createChallenge,
     verify,
     updatePositions,
+    cancelChallenge,
     unlink,
     adminUnlink,
     rankByRiotId,
@@ -240,6 +243,17 @@ describe('인증 확인·변경·해제', () => {
       mainPosition: 'JUG',
       subPositions: ['ALL'],
     });
+  });
+
+  test('인증 취소는 연동 해제를 부르지 않는다', async () => {
+    cancelChallenge.mockResolvedValue();
+
+    const res = await send('DELETE', '/riot-link/challenge');
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: 'success', data: null });
+    expect(cancelChallenge).toHaveBeenCalledWith('user-1');
+    expect(unlink).not.toHaveBeenCalled();
   });
 
   test('연동 해제', async () => {

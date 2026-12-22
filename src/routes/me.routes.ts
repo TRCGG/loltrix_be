@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { validateRequest } from '../middlewares/validateRequest.js';
 import { rejectBot } from '../middlewares/rejectBot.js';
 import {
+  cancelRiotLinkChallenge,
   createRiotLinkChallenge,
   deleteRiotLink,
   getMyProfile,
@@ -114,6 +115,16 @@ router.post(
     #swagger.security = [{ "cookieAuth": [] }]
   */
   verifyRiotLink,
+);
+
+router.delete(
+  '/riot-link/challenge',
+  /* #swagger.tags = ['Me']
+    #swagger.summary = '아이콘 인증 취소'
+    #swagger.description = '진행 중인 아이콘 인증을 지웁니다. 라이엇 ID를 잘못 입력해 인증을 시작했을 때 만료(10분)를 기다리지 않고 다시 시작할 수 있게 합니다. 이미 연동된 계정은 그대로 둡니다(연동 해제는 DELETE /riot-link). 인증 대기가 없거나 만료됐어도 200이고, 취소한 인증은 만료 DM이 가지 않습니다.'
+    #swagger.security = [{ "cookieAuth": [] }]
+  */
+  cancelRiotLinkChallenge,
 );
 
 router.patch(
