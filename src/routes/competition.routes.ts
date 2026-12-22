@@ -367,7 +367,11 @@ const applicationMeSchema = z.object({ params: competitionParams });
 const updateApplicationSchema = z.object({
   params: competitionParams,
   body: z
-    .object(applicationBody)
+    .object({
+      ...applicationBody,
+      // 선언하지 않으면 zod가 조용히 버려, 신청자를 바꾸려던 요청이 성공처럼 보인다.
+      playerCode: z.never({ error: 'playerCode cannot be changed' }),
+    })
     .partial()
     .refine((body) => Object.keys(body).length > 0, { message: 'at least one field is required' }),
 });
@@ -489,7 +493,7 @@ router.post(
   /* #swagger.auto = false
     #swagger.tags = ['Competition']
     #swagger.summary = '대회 신청'
-    #swagger.description = '로그인한 사용자가 대회에 개인 신청합니다. 봇 요청은 403 — 신청자를 특정할 세션이 없습니다. mainPosition·practiceLevel·captainAvailable은 필수, subPositions는 mainPosition과 겹치거나 중복되면 400(sub-position-invalid)이고, TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 등록되지 않은 이름이 있으면 400(champion-not-found), 같은 이름이 반복되면 400(champion-duplicate) — 저장은 내부 id, 응답의 champions는 영문명입니다. playerCode는 본계정이어야 합니다 — 부계정으로는 신청할 수 없어 400(sub-account-not-allowed)이고, 응답 메시지에 연결된 본계정(main: 이름#태그)을 담으니 본계정으로 다시 신청해야 합니다. 한 대회에 한 계정은 한 번만 신청할 수 있습니다(409 application-duplicate). 모집중(RECRUITING) 대회만 신청을 받습니다 — 종료된 대회는 409(competition-closed), 진행중 대회는 409(competition-not-recruiting). 대회의 approvalRequired가 false면 신청이 바로 APPROVED로 저장됩니다.'
+    #swagger.description = '로그인한 사용자가 대회에 개인 신청합니다. 봇 요청은 403 — 신청자를 특정할 세션이 없습니다. mainPosition·practiceLevel·captainAvailable은 필수, subPositions는 mainPosition과 겹치거나 중복되면 400(sub-position-invalid)이고, TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 등록되지 않은 이름이 있으면 400(champion-not-found), 같은 이름이 반복되면 400(champion-duplicate) — 저장은 내부 id, 응답의 champions는 영문명입니다. 롤 계정 연동 필수이고, playerCode는 연동한 계정의 playerCode여야 합니다 — 연동이 없으면 403(riot-link-required), 연동 계정에 내전 기록이 없으면 409(riot-link-no-record), 다른 계정이면 403(riot-link-mismatch). 연동 계정이 이 클랜에서 부계정으로 묶여 있으면 400(sub-account-not-allowed)이고, 응답 메시지에 연결된 본계정(main: 이름#태그)을 담습니다. 한 대회에 한 계정은 한 번만 신청할 수 있습니다(409 application-duplicate). 모집중(RECRUITING) 대회만 신청을 받습니다 — 종료된 대회는 409(competition-closed), 진행중 대회는 409(competition-not-recruiting). 대회의 approvalRequired가 false면 신청이 바로 APPROVED로 저장됩니다.'
     #swagger.security = [{ "session": [] }]
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
     #swagger.parameters['competitionId'] = { in: 'path', required: true, type: 'integer' }
@@ -528,7 +532,7 @@ router.patch(
   /* #swagger.auto = false
     #swagger.tags = ['Competition']
     #swagger.summary = '내 대회 신청 수정'
-    #swagger.description = '신청 필드 중 최소 하나가 필요합니다. playerCode를 바꿀 때도 본계정이어야 합니다 — 부계정을 보내면 400(sub-account-not-allowed, 메시지에 main: 이름#태그)이고, 바꾼 계정이 이미 신청돼 있으면 409(application-duplicate). subPositions는 저장된 mainPosition과 합친 뒤 검사하고(400 sub-position-invalid), TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 보낸 배열로 통째로 대체됩니다(400 champion-not-found / champion-duplicate). champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 보내고 저장은 내부 id, 응답의 champions는 영문명이며, 빈 배열을 보내면 비웁니다. 수정해도 승인 상태(status)는 그대로입니다. 모집중 대회만 수정할 수 있습니다 — 진행중은 409(competition-not-recruiting), 종료는 409(competition-closed). 신청이 없으면 404(application-not-found), 봇 요청은 403.'
+    #swagger.description = '신청 필드 중 최소 하나가 필요합니다. 신청 계정(playerCode)은 바꿀 수 없어 보내면 400이고, 롤 계정 연동은 검사하지 않습니다. subPositions는 저장된 mainPosition과 합친 뒤 검사하고(400 sub-position-invalid), TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 보낸 배열로 통째로 대체됩니다(400 champion-not-found / champion-duplicate). champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 보내고 저장은 내부 id, 응답의 champions는 영문명이며, 빈 배열을 보내면 비웁니다. 수정해도 승인 상태(status)는 그대로입니다. 모집중 대회만 수정할 수 있습니다 — 진행중은 409(competition-not-recruiting), 종료는 409(competition-closed). 신청이 없으면 404(application-not-found), 봇 요청은 403.'
     #swagger.security = [{ "session": [] }]
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
     #swagger.parameters['competitionId'] = { in: 'path', required: true, type: 'integer' }

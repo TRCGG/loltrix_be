@@ -120,6 +120,8 @@ const applyInput = (extra: Partial<CompetitionApplyInput> = {}): CompetitionAppl
   ...extra,
 });
 
+const linked = (playerCode = 'PLR_000001') => [{ playerCode }];
+
 const rosterMember = (extra: { playerCode?: string } = {}) => ({
   playerCode: 'PLR_000001',
   ...extra,
@@ -252,7 +254,7 @@ describe('신청은 모집중에만 받는다', () => {
   });
 
   test('승인이 필요한 대회는 PENDING으로 들어간다', async () => {
-    queue = [recruitingCompetition, [], [{ id: 1, champions: [] }]];
+    queue = [recruitingCompetition, linked(), [], [{ id: 1, champions: [] }]];
     await apply();
     expect(written).toEqual([expect.objectContaining({ status: 'PENDING', decidedDate: null })]);
   });
@@ -260,6 +262,7 @@ describe('신청은 모집중에만 받는다', () => {
   test('승인이 필요 없는 대회는 신청 즉시 APPROVED가 된다', async () => {
     queue = [
       [{ id: COMPETITION, status: 'RECRUITING', approvalRequired: false }],
+      linked(),
       [],
       [{ id: 1, champions: [] }],
     ];
@@ -272,6 +275,37 @@ describe('신청은 모집중에만 받는다', () => {
   test('팀·로스터 작업은 진행중에도 열려 있다', async () => {
     queue = [inProgressCompetition, [{ teams: 0 }], [{ id: 1 }]];
     await expect(service.createTeam(GUILD, COMPETITION, '1팀')).resolves.toEqual({ id: 1 });
+  });
+});
+
+describe('연동한 본인 계정으로만 신청', () => {
+  const apply = (playerCode = 'PLR_000001') =>
+    service.apply(GUILD, COMPETITION, applyInput({ playerCode }), 'member-1');
+
+  test('연동이 없으면 거부한다 (403)', async () => {
+    queue = [recruitingCompetition, []];
+    await expectStatus(apply(), 403, 'riot-link-required');
+    expect(written).toEqual([]);
+  });
+
+  test('연동 계정에 내전 기록이 없으면 거부한다 (409)', async () => {
+    queue = [recruitingCompetition, [{ playerCode: null }]];
+    await expectStatus(apply(), 409, 'riot-link-no-record');
+    expect(written).toEqual([]);
+  });
+
+  test('연동 계정과 다른 playerCode로는 신청할 수 없다 (403)', async () => {
+    queue = [recruitingCompetition, linked('PLR_000009')];
+    await expectStatus(apply('PLR_000001'), 403, 'riot-link-mismatch');
+    expect(written).toEqual([]);
+  });
+
+  test('연동 계정의 playerCode면 신청이 저장된다', async () => {
+    queue = [recruitingCompetition, linked('PLR_000009'), [], [{ id: 1, champions: [] }]];
+    await apply('PLR_000009');
+    expect(written).toEqual([
+      expect.objectContaining({ playerCode: 'PLR_000009', appliedByMemberId: 'member-1' }),
+    ]);
   });
 });
 
@@ -292,7 +326,7 @@ describe('상한 (409)', () => {
 
 describe('중복 (409)', () => {
   test('같은 대회에 두 번 신청', async () => {
-    queue = [recruitingCompetition, [], uniqueViolation('uq_competition_application')];
+    queue = [recruitingCompetition, linked(), [], uniqueViolation('uq_competition_application')];
     await expectStatus(
       service.apply(GUILD, COMPETITION, applyInput(), 'member-1'),
       409,
@@ -326,6 +360,7 @@ describe('본계정 정규화', () => {
   test('부캐로는 신청할 수 없고, 어떤 계정으로 신청해야 하는지 알려준다', async () => {
     queue = [
       recruitingCompetition,
+      linked('PLR_000200'),
       [{ account: 'PLR_000200', mainAccount: 'PLR_000100' }],
       mainAccountRow,
     ];
@@ -341,7 +376,7 @@ describe('본계정 정규화', () => {
 
   test('본계정으로 신청하면 그대로 저장된다', async () => {
     const saved = { id: 1, competitionId: COMPETITION, playerCode: 'PLR_000100', champions: [] };
-    queue = [recruitingCompetition, [], [saved]];
+    queue = [recruitingCompetition, linked('PLR_000100'), [], [saved]];
     await expect(
       service.apply(GUILD, COMPETITION, applyInput({ playerCode: 'PLR_000100' }), 'member-1'),
     ).resolves.toEqual(saved);
@@ -352,6 +387,7 @@ describe('본계정 정규화', () => {
     const saved = { id: 1, competitionId: COMPETITION, playerCode: 'PLR_000100', champions: [] };
     queue = [
       recruitingCompetition,
+      linked('PLR_000100'),
       [{ account: 'PLR_000100', mainAccount: 'PLR_000100' }],
       [saved],
     ];
@@ -376,7 +412,12 @@ describe('본계정 정규화', () => {
   });
 
   test('본계정 링크가 가리키는 계정이 사라졌으면 신청 계정 문제와 구분한다', async () => {
-    queue = [recruitingCompetition, [{ account: 'PLR_000200', mainAccount: 'PLR_000100' }], []];
+    queue = [
+      recruitingCompetition,
+      linked('PLR_000200'),
+      [{ account: 'PLR_000200', mainAccount: 'PLR_000100' }],
+      [],
+    ];
     await expectStatus(
       service.apply(GUILD, COMPETITION, applyInput({ playerCode: 'PLR_000200' }), 'member-1'),
       400,
@@ -801,7 +842,7 @@ const ahri = { id: 'CHN_2', champNameEng: 'Ahri' };
 
 describe('신청 v2 검증', () => {
   test('부포지션에 주포지션이 들어가면 거부한다 (400)', async () => {
-    queue = [recruitingCompetition];
+    queue = [recruitingCompetition, linked()];
     await expectStatus(
       service.apply(GUILD, COMPETITION, applyInput({ subPositions: ['TOP', 'MID'] }), 'member-1'),
       400,
@@ -810,7 +851,7 @@ describe('신청 v2 검증', () => {
   });
 
   test('부포지션이 중복이면 거부한다 (400)', async () => {
-    queue = [recruitingCompetition];
+    queue = [recruitingCompetition, linked()];
     await expectStatus(
       service.apply(GUILD, COMPETITION, applyInput({ subPositions: ['MID', 'MID'] }), 'member-1'),
       400,
@@ -819,13 +860,13 @@ describe('신청 v2 검증', () => {
   });
 
   test('부포지션 ALL은 단독이면 그대로 저장한다', async () => {
-    queue = [recruitingCompetition, [], [{ id: 1, champions: [] }]];
+    queue = [recruitingCompetition, linked(), [], [{ id: 1, champions: [] }]];
     await service.apply(GUILD, COMPETITION, applyInput({ subPositions: ['ALL'] }), 'member-1');
     expect(written).toEqual([expect.objectContaining({ subPositions: ['ALL'] })]);
   });
 
   test('부포지션 ALL을 다른 값과 섞으면 거부한다 (400)', async () => {
-    queue = [recruitingCompetition];
+    queue = [recruitingCompetition, linked()];
     await expectStatus(
       service.apply(GUILD, COMPETITION, applyInput({ subPositions: ['ALL', 'MID'] }), 'member-1'),
       400,
@@ -834,7 +875,7 @@ describe('신청 v2 검증', () => {
   });
 
   test('선호 챔피언이 중복이면 거부한다 (400)', async () => {
-    queue = [recruitingCompetition];
+    queue = [recruitingCompetition, linked()];
     await expectStatus(
       service.apply(
         GUILD,
@@ -848,7 +889,7 @@ describe('신청 v2 검증', () => {
   });
 
   test('등록되지 않은 영문명은 찾지 못한 이름을 그대로 알려준다 (400)', async () => {
-    queue = [recruitingCompetition, [aatrox]];
+    queue = [recruitingCompetition, linked(), [aatrox]];
     await expect(
       service.apply(GUILD, COMPETITION, applyInput({ champions: ['Aatrox', 'Foo'] }), 'member-1'),
     ).rejects.toMatchObject({
@@ -859,7 +900,7 @@ describe('신청 v2 검증', () => {
   });
 
   test('부포지션과 함께 챔피언 영문명이 내부 id로 저장된다', async () => {
-    queue = [recruitingCompetition, [aatrox], [], [{ id: 1, champions: [] }]];
+    queue = [recruitingCompetition, linked(), [aatrox], [], [{ id: 1, champions: [] }]];
     await service.apply(
       GUILD,
       COMPETITION,
@@ -878,7 +919,7 @@ describe('신청 v2 검증', () => {
   });
 
   test('조회 순서와 무관하게 입력 순서대로 id를 저장한다', async () => {
-    queue = [recruitingCompetition, [aatrox, ahri], [], [{ id: 1, champions: [] }]];
+    queue = [recruitingCompetition, linked(), [aatrox, ahri], [], [{ id: 1, champions: [] }]];
     await service.apply(
       GUILD,
       COMPETITION,
@@ -891,6 +932,7 @@ describe('신청 v2 검증', () => {
   test('응답 챔피언은 보낸 영문명을 보낸 순서로 돌려준다', async () => {
     queue = [
       recruitingCompetition,
+      linked(),
       [aatrox, ahri],
       [],
       [{ id: 1, champions: ['CHN_2', 'CHN_1'] }],
@@ -1079,33 +1121,6 @@ describe('본인 신청 수정·취소', () => {
       type: 'champion-not-found',
       message: 'champion not found: Foo',
     });
-  });
-
-  test('playerCode를 부캐로 바꿔도 거부한다 (400)', async () => {
-    queue = [
-      recruitingCompetition,
-      [current],
-      [{ account: 'PLR_000200', mainAccount: 'PLR_000100' }],
-      [{ riotName: '본캐', riotNameTag: 'KR1' }],
-    ];
-    await expect(
-      service.updateMyApplication(GUILD, COMPETITION, 'member-1', { playerCode: 'PLR_000200' }),
-    ).rejects.toMatchObject({
-      status: 400,
-      type: 'sub-account-not-allowed',
-      message: 'sub accounts cannot apply; use the main account (main: 본캐#KR1)',
-    });
-    expect(written).toEqual([]);
-  });
-
-  test('playerCode를 본계정으로 바꾸면 저장하고, 그 계정이 이미 신청돼 있으면 409', async () => {
-    queue = [recruitingCompetition, [current], [], uniqueViolation('uq_competition_application')];
-    await expectStatus(
-      service.updateMyApplication(GUILD, COMPETITION, 'member-1', { playerCode: 'PLR_000100' }),
-      409,
-      'application-duplicate',
-    );
-    expect(written).toEqual([{ playerCode: 'PLR_000100' }]);
   });
 
   test('취소는 조회·수정이 고르는 한 건을 찾아 그 행만 지운다', async () => {
