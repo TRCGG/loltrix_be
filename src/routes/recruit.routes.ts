@@ -166,7 +166,7 @@ router.post(
   '/:guildId',
   /* #swagger.tags = ['Recruit']
     #swagger.summary = '게임모집 만들기'
-    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. 내전 인원 customSize는 10·20·40(생략 시 10)이고 처음부터 그만큼 자리를 연다. MOBASI는 closeDate로 종료 시각을 정할 수 있다(지금 이후, KST 오늘~모레. 생략 시 6시간 뒤, TIME이면 보내지 않는다). TIME이면 startDate 필수(지금 이후, KST 오늘 포함 14일 안). 응답은 상세와 같다.'
+    #swagger.description = '그 클랜 멤버면 누구나. CUSTOM은 positionMode·series·banPick, ARAM은 aramSize 필수. 내전 인원 customSize는 10·20·40(생략 시 10)이고 처음부터 그만큼 자리를 연다. MOBASI는 closeDate로 종료 시각을 정할 수 있다(지금 이후, KST 오늘~모레. 생략 시 6시간 뒤, TIME이면 보내지 않는다). TIME이면 startDate 필수(지금 이후, KST 오늘 포함 7일 안). 응답은 상세와 같다.'
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
   */
   ...member,

@@ -268,9 +268,9 @@ describe('시작 시각·마감', () => {
     expect(isDateAllowed(new Date('2026-12-05T05:00:00.000Z'), now, 3)).toBe(false);
     expect(isDateAllowed(new Date('2026-12-07T14:59:00.000Z'), now, 3)).toBe(true);
     expect(isDateAllowed(new Date('2026-12-07T15:00:00.000Z'), now, 3)).toBe(false);
-    // 14일: 12-05(토)부터 12-18(금) 23:59 KST까지
-    expect(isDateAllowed(new Date('2026-12-18T14:59:00.000Z'), now, 14)).toBe(true);
-    expect(isDateAllowed(new Date('2026-12-18T15:00:00.000Z'), now, 14)).toBe(false);
+    // 7일: 12-05(토)부터 12-11(금) 23:59 KST까지
+    expect(isDateAllowed(new Date('2026-12-11T14:59:00.000Z'), now, 7)).toBe(true);
+    expect(isDateAllowed(new Date('2026-12-11T15:00:00.000Z'), now, 7)).toBe(false);
   });
   test('마감 기본값은 6시간 뒤다', () => {
     const start = new Date('2026-12-05T12:00:00.000Z');

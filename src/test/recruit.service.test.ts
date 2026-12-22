@@ -300,7 +300,7 @@ describe('endByReplays', () => {
 });
 
 describe('시작·종료 시각 범위', () => {
-  // KST 2026-12-05 15:00. 시작은 12-18까지(14일), 모바시 종료는 12-07까지(오늘·내일·모레).
+  // KST 2026-12-05 15:00. 시작은 12-11까지(7일), 모바시 종료는 12-07까지(오늘·내일·모레).
   const now = new Date('2026-12-05T06:00:00Z');
   const createWith = (input: Record<string, unknown>) => {
     rows = {
@@ -345,10 +345,10 @@ describe('시작·종료 시각 범위', () => {
   };
   const invalidInput = { status: 400, type: 'recruit-invalid-input' };
 
-  test('시작 날짜는 오늘 포함 14일 안이다', async () => {
+  test('시작 날짜는 오늘 포함 7일 안이다', async () => {
     const time = { startMode: 'TIME' };
-    await expect(createWith({ ...time, startDate: '2026-12-18T14:59:00Z' })).resolves.toBeTruthy();
-    await expect(createWith({ ...time, startDate: '2026-12-18T15:00:00Z' })).rejects.toMatchObject(
+    await expect(createWith({ ...time, startDate: '2026-12-11T14:59:00Z' })).resolves.toBeTruthy();
+    await expect(createWith({ ...time, startDate: '2026-12-11T15:00:00Z' })).rejects.toMatchObject(
       invalidInput,
     );
   });

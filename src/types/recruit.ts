@@ -40,8 +40,8 @@ export const RECRUIT_LIST_MAX_LIMIT = 50;
 export const HOUR_MS = 60 * 60 * 1000;
 export const RECRUIT_CLOSE_AFTER_MS = 6 * HOUR_MS;
 export const RECRUIT_TIME_CONFLICT_MS = 2 * HOUR_MS;
-/** 시작 날짜는 오늘 포함 14일, 모바시 종료 시각은 모레까지 고를 수 있다. */
-export const RECRUIT_START_DATE_DAYS = 14;
+/** 시작 날짜는 오늘 포함 7일, 모바시 종료 시각은 모레까지 고를 수 있다. */
+export const RECRUIT_START_DATE_DAYS = 7;
 export const RECRUIT_CLOSE_DATE_DAYS = 3;
 export const RECRUIT_POST_HOUR_KST = 12;
 /** 대타를 2명까지 허용한다. */
