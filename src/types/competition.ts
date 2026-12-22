@@ -121,7 +121,6 @@ export interface CompetitionApplyInput {
 
 /** 본인 신청 수정 — 전부 선택이지만 최소 하나는 있어야 한다(라우트에서 검사). */
 export interface CompetitionApplicationUpdateInput {
-  playerCode?: string;
   mainPosition?: CompetitionPosition;
   subPositions?: CompetitionSubPosition[];
   champions?: string[];
