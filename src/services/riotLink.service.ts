@@ -666,6 +666,10 @@ export class RiotLinkService {
     return link;
   }
 
+  public async cancelChallenge(memberId: string): Promise<void> {
+    await db.delete(riotLinkChallenge).where(eq(riotLinkChallenge.discordMemberId, memberId));
+  }
+
   public async unlink(memberId: string): Promise<void> {
     await db.delete(riotLinkChallenge).where(eq(riotLinkChallenge.discordMemberId, memberId));
     const deleted = await db

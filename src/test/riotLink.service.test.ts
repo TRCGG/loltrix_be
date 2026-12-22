@@ -950,6 +950,13 @@ describe('포지션 변경·해제', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
+  test('인증 취소는 내 인증 대기만 지우고 연동은 건드리지 않는다', async () => {
+    await expect(service.cancelChallenge('u')).resolves.toBeUndefined();
+    expect(calls.map((c) => c.op)).toEqual(['delete']);
+    expect(render(calls[0].args.delete[0]).sql).toContain('riot_link_challenge');
+    expect(render(calls[0].args.where[0]).params).toEqual(['u']);
+  });
+
   test('해제는 인증 대기도 지우고, 연동이 없었으면 404', async () => {
     queue = [[], []];
 
