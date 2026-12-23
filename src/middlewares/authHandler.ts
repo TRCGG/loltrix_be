@@ -40,6 +40,20 @@ export const restrictBotToLocalhost = (req: Request, res: Response, next: NextFu
 };
 
 /**
+ * @desc 활성 세션 행만 확인한다. Discord 토큰 재발급은 하지 않으므로 verifyAuth 대신 쓸 수 없다.
+ * 조회 실패는 비로그인으로 본다 — 호출부가 비로그인에 더 좁은 응답을 주는 용도라서다.
+ */
+export const hasActiveSession = async (req: Request): Promise<boolean> => {
+  const sessionUid = req.cookies?.session_uid;
+  if (typeof sessionUid !== 'string' || !UUID_PATTERN.test(sessionUid)) return false;
+  try {
+    return Boolean(await discordAuthService.findAuthSessionByUid(sessionUid));
+  } catch {
+    return false;
+  }
+};
+
+/**
  * @desc 인증 미들웨어 (봇/유저 통합)
  */
 export const verifyAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {

@@ -231,54 +231,113 @@ afterEach(() => {
 });
 
 describe('Session-free guild list', () => {
+  const ANONYMOUS_CASES: Array<{
+    name: string;
+    headers: Record<string, string>;
+    setup?: () => void;
+  }> = [
+    { name: 'no cookie', headers: {} },
+    { name: 'malformed cookie', headers: { cookie: 'session_uid=not-a-uuid' } },
+    {
+      name: 'unknown or expired session',
+      headers: { cookie: `session_uid=${VALID_SESSION}` },
+      setup: () => findAuthSessionByUid.mockResolvedValue(undefined),
+    },
+    {
+      name: 'session lookup failure',
+      headers: { cookie: `session_uid=${VALID_SESSION}` },
+      setup: () => findAuthSessionByUid.mockRejectedValue(new Error('db down')),
+    },
+  ];
+
   test.each(['/api/guilds', '/api/guilds/'])(
-    '%s allows anonymous and invalid sessions',
+    '%s returns all guilds to a valid session',
     async (url) => {
-      for (const headers of [
-        {},
-        { cookie: 'session_uid=not-a-uuid' },
-        { cookie: `session_uid=${VALID_SESSION}` },
-      ] as Record<string, string>[]) {
-        const response = await inject(url, { headers });
-        expect(response.status).toBe(200);
-        expect(response.headers['cache-control']).toBe('no-store');
-        expect(response.headers['x-total-count']).toBe('12');
-        expect(response.headers['x-page']).toBe('1');
-        expect(response.headers['x-limit']).toBe('10');
-        expect(response.headers['x-total-pages']).toBe('2');
-        expect(response.json).toEqual({
-          status: 'success',
-          message: 'Guilds retrieved successfully',
-          data: [
-            { id: GUILD_ID, isPublic: true },
-            { id: 'private-guild', isPublic: false },
-          ],
-        });
-      }
+      const response = await inject(url, { headers: { cookie: `session_uid=${VALID_SESSION}` } });
+      expect(response.status).toBe(200);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-total-count']).toBe('12');
+      expect(response.headers['x-page']).toBe('1');
+      expect(response.headers['x-limit']).toBe('10');
+      expect(response.headers['x-total-pages']).toBe('2');
+      expect(response.json).toEqual({
+        status: 'success',
+        message: 'Guilds retrieved successfully',
+        data: [
+          { id: GUILD_ID, isPublic: true },
+          { id: 'private-guild', isPublic: false },
+        ],
+      });
       expect(findAllGuilds).toHaveBeenCalledWith({
         page: undefined,
         limit: undefined,
         search: undefined,
         isPublic: undefined,
       });
-      expect(findAuthSessionByUid).not.toHaveBeenCalled();
+      expect(findAuthSessionByUid).toHaveBeenCalledWith(VALID_SESSION);
       expect(getValidAccessToken).not.toHaveBeenCalled();
       expect(isPublicGuild).not.toHaveBeenCalled();
     },
   );
-  test('search and pagination accept isPublic=false without filtering', async () => {
-    const response = await inject('/api/guilds/?page=2&limit=3&search=Public&isPublic=false');
+
+  test.each(ANONYMOUS_CASES)(
+    '$name gets public guilds only without 401',
+    async ({ headers, setup }) => {
+      setup?.();
+      for (const query of ['', '?isPublic=false', '?isPublic=true']) {
+        findAllGuilds.mockClear();
+        const response = await inject(`/api/guilds/${query}`, { headers });
+        expect(response.status).toBe(200);
+        expect(response.headers['set-cookie']).toBeUndefined();
+        expect(findAllGuilds).toHaveBeenCalledWith({
+          page: undefined,
+          limit: undefined,
+          search: undefined,
+          isPublic: true,
+        });
+      }
+      expect(getValidAccessToken).not.toHaveBeenCalled();
+    },
+  );
+
+  test('valid session with isPublic=false keeps search and pagination unfiltered', async () => {
+    const response = await inject('/api/guilds/?page=2&limit=3&search=Public&isPublic=false', {
+      headers: { cookie: `session_uid=${VALID_SESSION}` },
+    });
     expect(response.status).toBe(200);
     expect(response.headers['x-total-pages']).toBe('4');
-    expect(findAllGuilds).toHaveBeenCalledWith({ page: 2, limit: 3, search: 'Public', isPublic: false });
+    expect(findAllGuilds).toHaveBeenCalledWith({
+      page: 2,
+      limit: 3,
+      search: 'Public',
+      isPublic: false,
+    });
   });
-  test('isPublic=true is forwarded with search and pagination', async () => {
+  test('valid session with isPublic=true is filtered to public guilds', async () => {
     findAllGuilds.mockResolvedValue({ result: [{ id: GUILD_ID, isPublic: true }], totalCount: 1 });
-    const response = await inject('/api/guilds/?page=1&limit=3&search=Public&isPublic=true');
+    const response = await inject('/api/guilds/?page=1&limit=3&search=Public&isPublic=true', {
+      headers: { cookie: `session_uid=${VALID_SESSION}` },
+    });
+    expect(response.status).toBe(200);
+    expect(findAllGuilds).toHaveBeenCalledWith({
+      page: 1,
+      limit: 3,
+      search: 'Public',
+      isPublic: true,
+    });
+  });
+  test('anonymous search and pagination are filtered to public guilds', async () => {
+    findAllGuilds.mockResolvedValue({ result: [{ id: GUILD_ID, isPublic: true }], totalCount: 1 });
+    const response = await inject('/api/guilds/?page=1&limit=3&search=Public&isPublic=false');
     expect(response.status).toBe(200);
     expect(response.headers['x-total-count']).toBe('1');
     expect(response.headers['x-total-pages']).toBe('1');
-    expect(findAllGuilds).toHaveBeenCalledWith({ page: 1, limit: 3, search: 'Public', isPublic: true });
+    expect(findAllGuilds).toHaveBeenCalledWith({
+      page: 1,
+      limit: 3,
+      search: 'Public',
+      isPublic: true,
+    });
   });
   test.each([
     'page=0',
@@ -291,7 +350,8 @@ describe('Session-free guild list', () => {
     'isPublic=invalid',
     'isPublic=',
   ])('rejects invalid query %s', async (query) => {
-    expect((await inject(`/api/guilds/?${query}`)).status).toBe(400);
+    const headers = { cookie: `session_uid=${VALID_SESSION}` };
+    expect((await inject(`/api/guilds/?${query}`, { headers })).status).toBe(400);
     expect(findAllGuilds).not.toHaveBeenCalled();
     expect(findAuthSessionByUid).not.toHaveBeenCalled();
   });
