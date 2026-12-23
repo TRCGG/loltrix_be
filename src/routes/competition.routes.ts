@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { validateRequest } from '../middlewares/validateRequest.js';
 import { decodeGuildIdMiddleware } from '../middlewares/decodeGuildId.js';
-import { requireGuildRole } from '../middlewares/requireRole.js';
+import { rejectBot } from '../middlewares/rejectBot.js';
+import { requireGuildMember, requireGuildRole } from '../middlewares/requireRole.js';
 import {
   addTeamMember,
   assignMatchTeams,
@@ -486,20 +487,22 @@ const headToHeadSchema = z.object({
 
 /**
  * @route POST /api/competitions/:guildId/:competitionId/applications
- * @desc 대회 개인 신청 (웹 로그인 사용자 본인)
+ * @desc 대회 개인 신청 (그 클랜 멤버 본인)
  */
 router.post(
   '/:guildId/:competitionId/applications',
   /* #swagger.auto = false
     #swagger.tags = ['Competition']
     #swagger.summary = '대회 신청'
-    #swagger.description = '로그인한 사용자가 대회에 개인 신청합니다. 봇 요청은 403 — 신청자를 특정할 세션이 없습니다. mainPosition·practiceLevel·captainAvailable은 필수, subPositions는 mainPosition과 겹치거나 중복되면 400(sub-position-invalid)이고, TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 등록되지 않은 이름이 있으면 400(champion-not-found), 같은 이름이 반복되면 400(champion-duplicate) — 저장은 내부 id, 응답의 champions는 영문명입니다. 롤 계정 연동 필수이고, playerCode는 연동한 계정의 playerCode여야 합니다 — 연동이 없으면 403(riot-link-required), 연동 계정에 내전 기록이 없으면 409(riot-link-no-record), 다른 계정이면 403(riot-link-mismatch). 연동 계정이 이 클랜에서 부계정으로 묶여 있으면 400(sub-account-not-allowed)이고, 응답 메시지에 연결된 본계정(main: 이름#태그)을 담습니다. 한 대회에 한 계정은 한 번만 신청할 수 있습니다(409 application-duplicate). 모집중(RECRUITING) 대회만 신청을 받습니다 — 종료된 대회는 409(competition-closed), 진행중 대회는 409(competition-not-recruiting). 대회의 approvalRequired가 false면 신청이 바로 APPROVED로 저장됩니다.'
+    #swagger.description = '그 클랜 멤버가 대회에 개인 신청합니다. 클랜 멤버가 아니면 403(guild-member-required), 봇 요청은 403 — 신청자를 특정할 세션이 없습니다. mainPosition·practiceLevel·captainAvailable은 필수, subPositions는 mainPosition과 겹치거나 중복되면 400(sub-position-invalid)이고, TOP/JUG/MID/ADC/SUP 외에 ALL(전체 가능)을 보낼 수 있으나 ALL은 단독으로만 유효해 다른 값과 섞으면 400(sub-position-invalid)입니다. champions는 챔피언 영문명(champNameEng, Data Dragon 챔피언 id와 동일) 최대 3개로 등록되지 않은 이름이 있으면 400(champion-not-found), 같은 이름이 반복되면 400(champion-duplicate) — 저장은 내부 id, 응답의 champions는 영문명입니다. 롤 계정 연동 필수이고, playerCode는 연동한 계정의 playerCode여야 합니다 — 연동이 없으면 403(riot-link-required), 연동 계정에 내전 기록이 없으면 409(riot-link-no-record), 다른 계정이면 403(riot-link-mismatch). 연동 계정이 이 클랜에서 부계정으로 묶여 있으면 400(sub-account-not-allowed)이고, 응답 메시지에 연결된 본계정(main: 이름#태그)을 담습니다. 한 대회에 한 계정은 한 번만 신청할 수 있습니다(409 application-duplicate). 모집중(RECRUITING) 대회만 신청을 받습니다 — 종료된 대회는 409(competition-closed), 진행중 대회는 409(competition-not-recruiting). 대회의 approvalRequired가 false면 신청이 바로 APPROVED로 저장됩니다.'
     #swagger.security = [{ "session": [] }]
     #swagger.parameters['guildId'] = { in: 'path', description: '길드 ID (Base64)', required: true, type: 'string' }
     #swagger.parameters['competitionId'] = { in: 'path', required: true, type: 'integer' }
     #swagger.parameters['body'] = { in: 'body', required: true, schema: { playerCode: 'PLR_000123', mainPosition: 'TOP', subPositions: ['JUG'], champions: ['Aatrox', 'Ahri'], availableTime: '평일 21시 이후', captainAvailable: true, practiceLevel: 'MODERATE', comment: '잘 부탁드립니다' } }
   */
+  rejectBot('Bot cannot apply'),
   decodeGuildIdMiddleware,
+  requireGuildMember({ from: 'params', key: 'guildId' }),
   validateRequest(applySchema),
   createApplication,
 );
