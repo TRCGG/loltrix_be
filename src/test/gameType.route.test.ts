@@ -9,6 +9,7 @@ const controllerExports = (names: string[]) =>
 const pass = (_req: Request, _res: Response, next: NextFunction) => next();
 jest.unstable_mockModule('../middlewares/requireRole.js', () => ({
   requireGuildRole: () => pass,
+  requireGuildMember: () => pass,
   requireUploadPermission: () => pass,
 }));
 jest.unstable_mockModule('../controllers/competition.controller.js', () =>
