@@ -7,22 +7,47 @@ const transaction = jest.fn<AsyncFn>(async () => ({ replayCode: 'RPY-1' }));
 const getRawData = jest.fn<AsyncFn>();
 const lookupMatch = jest.fn<AsyncFn>();
 const check = jest.fn<AsyncFn>();
+const mapReplayParticipants = jest.fn<AsyncFn>(async () => undefined);
+const services: Record<string, Record<string, AsyncFn>> = {
+  guild: {},
+  replay: {},
+  riotAccount: {},
+  customMatch: {},
+  matchParticipant: {},
+  competitionTeam: {},
+  mmrMetric: {},
+  guildMember: {},
+};
 
 jest.unstable_mockModule('../database/connectionPool.js', () => ({ db: { transaction } }));
-jest.unstable_mockModule('../services/guild.service.js', () => ({ guildService: {} }));
-jest.unstable_mockModule('../services/replay.service.js', () => ({
-  replayService: { getRawData },
+jest.unstable_mockModule('../services/guild.service.js', () => ({
+  guildService: services.guild,
 }));
-jest.unstable_mockModule('../services/riotAccount.service.js', () => ({ riotAccountService: {} }));
-jest.unstable_mockModule('../services/customMatch.service.js', () => ({ customMatchService: {} }));
+services.replay.getRawData = getRawData;
+jest.unstable_mockModule('../services/replay.service.js', () => ({
+  replayService: services.replay,
+}));
+jest.unstable_mockModule('../services/riotAccount.service.js', () => ({
+  riotAccountService: services.riotAccount,
+}));
+jest.unstable_mockModule('../services/customMatch.service.js', () => ({
+  customMatchService: services.customMatch,
+}));
 jest.unstable_mockModule('../services/matchParticipant.service.js', () => ({
-  matchParticipantService: {},
+  matchParticipantService: services.matchParticipant,
 }));
 jest.unstable_mockModule('../services/competitionTeam.service.js', () => ({
-  competitionTeamService: {},
+  competitionTeamService: services.competitionTeam,
 }));
-jest.unstable_mockModule('../services/mmrMetric.service.js', () => ({ mmrMetricService: {} }));
-jest.unstable_mockModule('../services/guildMember.service.js', () => ({ guildMemberService: {} }));
+jest.unstable_mockModule('../services/mmrMetric.service.js', () => ({
+  mmrMetricService: services.mmrMetric,
+}));
+jest.unstable_mockModule('../services/guildMember.service.js', () => ({
+  guildMemberService: services.guildMember,
+}));
+jest.unstable_mockModule('../services/riotPuuidMap.service.js', () => ({
+  riotPuuidMapService: { mapReplayParticipants },
+}));
 
 const gameMode = await import('../services/replayGameMode.service.js');
 jest.unstable_mockModule('../services/replayGameMode.service.js', () => ({
@@ -90,5 +115,79 @@ describe('allSave — 게임 모드 검증', () => {
     getRawData.mockRejectedValue(new Error('cdn 504'));
     await expect(replaySaveFacade.allSave(fileData, 'bot.replayUpload')).rejects.toThrow('cdn 504');
     expect(check).not.toHaveBeenCalled();
+  });
+});
+
+describe('저장 뒤 puuid 매핑', () => {
+  const rawData = [
+    { PUUID: 'p1', RIOT_ID_GAME_NAME: 'Faker', RIOT_ID_TAG_LINE: 'KR1' },
+    { PUUID: 'p2', RIOT_ID_GAME_NAME: 'Chovy', RIOT_ID_TAG_LINE: 'KR2' },
+  ];
+  const save = () =>
+    replaySaveFacade.webSave(rawData, 'f.rofl', 'g1', '1', undefined, 'nick', '26.1');
+
+  beforeEach(() => {
+    calls.length = 0;
+    mapReplayParticipants.mockReset().mockImplementation(async () => {
+      calls.push('map');
+    });
+    transaction.mockReset().mockImplementation(async (run: AsyncFn) => {
+      const result = await run({});
+      calls.push('commit');
+      return result;
+    });
+    services.guild.upsertGuild = async () => undefined;
+    services.replay.replaySave = async () => ({ replayCode: 'RPY-1', guildId: 'g1' });
+    services.riotAccount.upsertRiotAccount = async () => ['p2'];
+    services.riotAccount.findRiotAccountsByPuuids = async () => [
+      { puuid: 'p1', playerCode: 'PLR_1' },
+      { puuid: 'p2', playerCode: 'PLR_2' },
+    ];
+    services.customMatch.insertCustomMatch = async () => ({ createDate: new Date() });
+    services.matchParticipant.insertMatchParticipants = async () => [];
+    services.competitionTeam.tryAutoAssignMatchTeams = async () => null;
+    services.guildMember.insertGuildMember = async () => undefined;
+    services.mmrMetric.buildMetricRows = async () => [];
+    services.mmrMetric.insertMetrics = async () => undefined;
+  });
+
+  test('커밋한 뒤 참가자 라이엇 ID와 이번에 이름이 바뀐 puuid를 넘긴다', async () => {
+    await save();
+
+    expect(calls).toEqual(['commit', 'map']);
+    expect(mapReplayParticipants).toHaveBeenCalledWith(
+      [
+        { puuid: 'p1', riotName: 'Faker', riotTag: 'KR1' },
+        { puuid: 'p2', riotName: 'Chovy', riotTag: 'KR2' },
+      ],
+      new Set(['p2']),
+    );
+  });
+
+  test('봇 업로드도 커밋한 뒤 매핑한다', async () => {
+    lookupMatch.mockResolvedValue({ result: 'not_found', matchId: 'KR_1' });
+    check.mockResolvedValue('not_found');
+    getRawData.mockReset().mockResolvedValue({ rawData, patchVersion: '26.1' });
+
+    await replaySaveFacade.allSave(fileData, 'bot.replayUpload');
+
+    expect(calls).toEqual(['commit', 'map']);
+    expect(mapReplayParticipants).toHaveBeenCalledWith(expect.any(Array), new Set(['p2']));
+  });
+
+  test('매핑이 실패해도 업로드는 성공한다', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mapReplayParticipants.mockRejectedValue(new Error('riot down'));
+
+    await expect(save()).resolves.toMatchObject({ replayCode: 'RPY-1' });
+  });
+
+  test('저장이 롤백되면 매핑하지 않는다', async () => {
+    services.customMatch.insertCustomMatch = async () => {
+      throw new Error('db');
+    };
+
+    await expect(save()).rejects.toThrow('db');
+    expect(mapReplayParticipants).not.toHaveBeenCalled();
   });
 });

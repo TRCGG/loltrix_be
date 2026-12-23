@@ -15,8 +15,10 @@ import {
   index,
   uniqueIndex,
   serial,
+  date,
 } from 'drizzle-orm/pg-core';
 import { sql, relations } from 'drizzle-orm';
+import type { RecruitLogType } from '../types/recruit.js';
 
 export const guild = pgTable('guild', {
   id: varchar('id', { length: 128 }).primaryKey(),
@@ -975,29 +977,6 @@ export const post = pgTable('post', {
 export type Post = typeof post.$inferSelect;
 export type InsertPost = typeof post.$inferInsert;
 
-export const donation = pgTable(
-  'donation',
-  {
-    id: serial('id').primaryKey(),
-    discordMemberId: varchar('discord_member_id', { length: 64 }).notNull(),
-    amount: integer('amount').notNull(),
-    message: varchar('message', { length: 100 }),
-    depositorName: varchar('depositor_name', { length: 20 }).notNull(),
-    displayName: varchar('display_name', { length: 20 }),
-    isAnonymous: boolean('is_anonymous').notNull(),
-    status: varchar('status', { length: 16 }).notNull().default('pending'),
-    processedBy: varchar('processed_by', { length: 64 }),
-    processedDate: timestamp('processed_date', { withTimezone: true }),
-    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index('idx_donation_status_create_date').on(t.status, t.createDate),
-    index('idx_donation_member_status').on(t.discordMemberId, t.status),
-  ],
-);
-
-export type Donation = typeof donation.$inferSelect;
-
 // ── MMR ──
 // mmr_match_results · mmr_user_summary · mmr_baselines는 gmok_mmr 레포의 마이그레이션이 관리한다.
 // 여기 정의는 백엔드가 읽고 쓰기 위한 것이라 이 레포 migrations에서 만들거나 바꾸지 않는다.
@@ -1124,3 +1103,197 @@ export const mmrBatchRun = pgTable(
 );
 
 export type MmrBatchRun = typeof mmrBatchRun.$inferSelect;
+
+export const donation = pgTable(
+  'donation',
+  {
+    id: serial('id').primaryKey(),
+    discordMemberId: varchar('discord_member_id', { length: 64 }).notNull(),
+    amount: integer('amount').notNull(),
+    message: varchar('message', { length: 100 }),
+    depositorName: varchar('depositor_name', { length: 20 }).notNull(),
+    displayName: varchar('display_name', { length: 20 }),
+    isAnonymous: boolean('is_anonymous').notNull(),
+    status: varchar('status', { length: 16 }).notNull().default('pending'),
+    processedBy: varchar('processed_by', { length: 64 }),
+    processedDate: timestamp('processed_date', { withTimezone: true }),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_donation_status_create_date').on(t.status, t.createDate),
+    index('idx_donation_member_status').on(t.discordMemberId, t.status),
+  ],
+);
+
+export type Donation = typeof donation.$inferSelect;
+
+export const riotLink = pgTable('riot_link', {
+  discordMemberId: varchar('discord_member_id', { length: 64 }).primaryKey(),
+  apiPuuid: varchar('api_puuid', { length: 128 }).notNull().unique(),
+  riotName: varchar('riot_name', { length: 128 }).notNull(),
+  riotNameTag: varchar('riot_name_tag', { length: 128 }).notNull(),
+  mainPosition: varchar('main_position', { length: 8 }).notNull(),
+  subPositions: varchar('sub_positions', { length: 8 }).array().notNull().default([]),
+  verifiedDate: timestamp('verified_date', { withTimezone: true }).notNull().defaultNow(),
+  soloTier: varchar('solo_tier', { length: 16 }),
+  soloDivision: varchar('solo_division', { length: 4 }),
+  soloLp: integer('solo_lp'),
+  peakTier: varchar('peak_tier', { length: 16 }),
+  peakAchievedDate: timestamp('peak_achieved_date', { withTimezone: true }),
+  rankUpdateDate: timestamp('rank_update_date', { withTimezone: true }),
+  profileIconId: integer('profile_icon_id'),
+  updateDate: timestamp('update_date', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export type RiotLink = typeof riotLink.$inferSelect;
+
+export const riotLinkChallenge = pgTable(
+  'riot_link_challenge',
+  {
+    discordMemberId: varchar('discord_member_id', { length: 64 }).primaryKey(),
+    apiPuuid: varchar('api_puuid', { length: 128 }).notNull(),
+    riotName: varchar('riot_name', { length: 128 }).notNull(),
+    riotNameTag: varchar('riot_name_tag', { length: 128 }).notNull(),
+    mainPosition: varchar('main_position', { length: 8 }).notNull(),
+    subPositions: varchar('sub_positions', { length: 8 }).array().notNull().default([]),
+    iconId: integer('icon_id').notNull(),
+    profileIconId: integer('profile_icon_id'),
+    expiresDate: timestamp('expires_date', { withTimezone: true }).notNull(),
+    lastCheckedDate: timestamp('last_checked_date', { withTimezone: true }),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('uq_riot_link_challenge_api_puuid_icon').on(t.apiPuuid, t.iconId)],
+);
+
+export type RiotLinkChallenge = typeof riotLinkChallenge.$inferSelect;
+
+export const riotPuuidMap = pgTable('riot_puuid_map', {
+  puuid: varchar('puuid', { length: 128 }).primaryKey(),
+  apiPuuid: varchar('api_puuid', { length: 128 }).notNull().unique(),
+  createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  updateDate: timestamp('update_date', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const recruitSchedule = pgTable(
+  'recruit_schedule',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    title: varchar('title', { length: 30 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }).notNull(),
+    series: varchar('series', { length: 8 }).notNull(),
+    banPick: varchar('ban_pick', { length: 10 }).notNull(),
+    customSize: smallint('custom_size').notNull().default(10),
+    days: varchar('days', { length: 3 }).array().notNull(),
+    startTime: varchar('start_time', { length: 5 }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    isActive: boolean('is_active').notNull().default(true),
+    lastPostDate: date('last_post_date', { mode: 'string' }),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    isDeleted: boolean('is_deleted').notNull().default(false),
+  },
+  (t) => [index('idx_recruit_schedule_guild').on(t.guildId).where(sql`${t.isDeleted} = false`)],
+);
+
+export type RecruitSchedule = typeof recruitSchedule.$inferSelect;
+
+export const recruit = pgTable(
+  'recruit',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    scheduleId: integer('schedule_id').references(() => recruitSchedule.id),
+    title: varchar('title', { length: 30 }).notNull(),
+    recruitType: varchar('recruit_type', { length: 8 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }),
+    series: varchar('series', { length: 8 }),
+    banPick: varchar('ban_pick', { length: 10 }),
+    aramSize: smallint('aram_size'),
+    customSize: smallint('custom_size'),
+    startMode: varchar('start_mode', { length: 8 }).notNull(),
+    startDate: timestamp('start_date', { withTimezone: true }),
+    closeDate: timestamp('close_date', { withTimezone: true }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    waitOpen: boolean('wait_open').notNull().default(false),
+    entrySeq: integer('entry_seq').notNull().default(0),
+    confirmDate: timestamp('confirm_date', { withTimezone: true }),
+    endMatchId: varchar('end_match_id', { length: 255 }),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    index('idx_recruit_guild_close').on(t.guildId, t.closeDate),
+    uniqueIndex('uq_recruit_end_match')
+      .on(t.endMatchId)
+      .where(sql`${t.endMatchId} IS NOT NULL`),
+  ],
+);
+
+export type Recruit = typeof recruit.$inferSelect;
+
+export const recruitEntry = pgTable(
+  'recruit_entry',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    memberId: varchar('member_id', { length: 64 }).notNull(),
+    lane: varchar('lane', { length: 4 }),
+    teamNo: smallint('team_no'),
+    seq: integer('seq').notNull(),
+    applyDate: timestamp('apply_date', { withTimezone: true }).notNull().defaultNow(),
+    cancelDate: timestamp('cancel_date', { withTimezone: true }),
+    cancelReason: varchar('cancel_reason', { length: 50 }),
+    cancelledBy: varchar('cancelled_by', { length: 64 }),
+  },
+  (t) => [
+    uniqueIndex('uq_recruit_entry_active_member')
+      .on(t.recruitId, t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+    index('idx_recruit_entry_active_member')
+      .on(t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+  ],
+);
+
+export type RecruitEntry = typeof recruitEntry.$inferSelect;
+
+export const recruitLog = pgTable(
+  'recruit_log',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 16 }).$type<RecruitLogType>().notNull(),
+    actorMemberId: varchar('actor_member_id', { length: 64 }),
+    targetMemberId: varchar('target_member_id', { length: 64 }),
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_recruit_log_recruit').on(t.recruitId, t.id)],
+);
+
+export type InsertRecruitLog = typeof recruitLog.$inferInsert;

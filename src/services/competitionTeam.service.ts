@@ -23,6 +23,8 @@ import {
   mmrParticipantMetric,
   replay,
   riotAccount,
+  riotLink,
+  riotPuuidMap,
 } from '../database/schema.js';
 import { mainAccountMap } from '../database/subAccountLink.js';
 import { BusinessError } from '../types/error.js';
@@ -160,6 +162,7 @@ export class CompetitionTeamService {
         // assertRecruiting도 CLOSED를 걸러내지만, 종료는 다른 쓰기 작업과 같은 에러로 알려야 한다.
         this.assertWritable(target);
         this.assertRecruiting(target);
+        await this.assertLinkedAccount(appliedByMemberId, input.playerCode, tx);
         const championIds = await this.resolveApplicationFields(
           input.mainPosition,
           input.subPositions,
@@ -256,9 +259,6 @@ export class CompetitionTeamService {
         );
 
         const patch: Partial<InsertCompetitionApplication> = {};
-        if (input.playerCode !== undefined) {
-          patch.playerCode = await this.assertMainAccount(guildId, input.playerCode, tx);
-        }
         if (input.mainPosition !== undefined) patch.mainPosition = input.mainPosition;
         if (input.subPositions !== undefined) patch.subPositions = input.subPositions;
         if (input.champions !== undefined) patch.champions = championIds ?? [];
@@ -1766,6 +1766,40 @@ export class CompetitionTeamService {
       });
     }
     return mainAccount;
+  }
+
+  private async assertLinkedAccount(
+    memberId: string,
+    playerCode: string,
+    executor: DbOrTx,
+  ): Promise<void> {
+    const [link] = await executor
+      .select({ playerCode: riotAccount.playerCode })
+      .from(riotLink)
+      .leftJoin(riotPuuidMap, eq(riotPuuidMap.apiPuuid, riotLink.apiPuuid))
+      .leftJoin(
+        riotAccount,
+        and(eq(riotAccount.puuid, riotPuuidMap.puuid), eq(riotAccount.isDeleted, false)),
+      )
+      .where(eq(riotLink.discordMemberId, memberId));
+    if (!link) {
+      throw new BusinessError('Link your Riot account first', 403, {
+        type: 'riot-link-required',
+        isLoggable: false,
+      });
+    }
+    if (!link.playerCode) {
+      throw new BusinessError('Linked Riot account has no custom game record', 409, {
+        type: 'riot-link-no-record',
+        isLoggable: false,
+      });
+    }
+    if (link.playerCode !== playerCode) {
+      throw new BusinessError('You can only apply with your linked Riot account', 403, {
+        type: 'riot-link-mismatch',
+        isLoggable: false,
+      });
+    }
   }
 
   /**

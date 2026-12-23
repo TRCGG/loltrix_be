@@ -163,6 +163,64 @@ export const requireGuildRole =
   };
 
 /**
+ * 지금 그 Discord 서버 멤버인지 본다. DB 역할 행은 탈퇴해도 남으므로 Discord가 응답하면 그쪽을 믿고,
+ * 장애일 때만 DB 역할 행으로 통과시킨다. 토큰 거부는 장애가 아니라 거부다(confirmDiscordGuildManager와 같은 이유).
+ */
+const isGuildMemberNow = async (
+  req: AuthRequest,
+  memberId: string,
+  guildId: string,
+): Promise<boolean> => {
+  const roles = await discordMemberRoleService.getActiveRolesByGuild(memberId, guildId);
+  const isAdmin = roles
+    .filter((r) => ADMIN_ROLES.includes(r.role as Role))
+    .some((r) => hasMinRole(r.role as Role, 'adminNormal'));
+  if (isAdmin) return true;
+
+  const hasDbRole = roles.some((r) => r.guildId === guildId);
+  if (!req.accessToken) return hasDbRole;
+
+  try {
+    return await discordGuildAccessService.isDiscordGuildMemberNow(
+      memberId,
+      req.accessToken,
+      guildId,
+    );
+  } catch (error) {
+    if (error instanceof SystemError && error.code === DISCORD_TOKEN_REJECTED) return false;
+    console.warn(
+      `[guildMember] Discord 확인 실패, DB 역할로 판단 member=${memberId} guild=${guildId}`,
+      error,
+    );
+    return hasDbRole;
+  }
+};
+
+/** 그 클랜 멤버만 통과시키는 미들웨어. adminNormal 이상은 통과한다. */
+export const requireGuildMember =
+  (source: GuildIdSource) => async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const memberId = req.discordMemberId;
+      if (!memberId) {
+        throw new BusinessError('Unauthorized', 401, { isLoggable: true });
+      }
+      const guildId = extractGuildId(req, source);
+      if (!guildId) {
+        throw new BusinessError('guildId is required', 400, { isLoggable: false });
+      }
+      if (!(await isGuildMemberNow(req, memberId, guildId))) {
+        throw new BusinessError('Only members of this clan can use this', 403, {
+          type: 'guild-member-required',
+          isLoggable: false,
+        });
+      }
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+/**
  * 웹 리플레이 업로드 권한 검증 미들웨어
  * - guild.allowAllUploads = true → 인증된 유저면 모두 허용
  * - guild.allowAllUploads = false → userUploader 이상 필요

@@ -187,3 +187,39 @@ export interface MatchTimelineDto {
     [key: string]: unknown;
   };
 }
+
+/** Account-V1 계정 DTO. gameName#tagLine이 라이엇 ID다. */
+export interface RiotAccountDto {
+  puuid: string;
+  gameName: string;
+  tagLine: string;
+}
+
+/** Summoner-V4 소환사 DTO. 계정 연동 인증은 profileIconId를 본다. */
+export interface SummonerDto {
+  puuid: string;
+  profileIconId: number;
+  summonerLevel: number;
+  revisionDate: number;
+}
+
+/** league-v4 entries. 현재 시즌의 큐별 현재 티어만 있고 지난 시즌 기록은 없다. */
+export interface LeagueEntryDto {
+  queueType: string;
+  tier: string;
+  rank: string;
+  leaguePoints: number;
+  wins: number;
+  losses: number;
+}
+
+export interface PlayerChallengeDto {
+  challengeId: number;
+  level: string;
+  value: number;
+  achievedTime?: number;
+}
+
+export interface PlayerChallengesDto {
+  challenges: PlayerChallengeDto[];
+}

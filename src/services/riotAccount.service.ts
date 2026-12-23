@@ -18,9 +18,9 @@ const RiotAccountDataArraySchema = z.array(RiotAccountDataSchema);
 export class RiotAccountService {
   /**
    * @desc 라이엇계정 기존 puuid 가 있으면 update // 없으면 insert
-   * 트랜잭션
+   * 트랜잭션. 이름이 바뀐 계정의 puuid를 돌려준다.
    */
-  public async upsertRiotAccount(rawData: any[], tx: TransactionType) {
+  public async upsertRiotAccount(rawData: any[], tx: TransactionType): Promise<string[]> {
     try {
       const riotAccountDataList = this.parsedRawData(rawData);
 
@@ -38,34 +38,32 @@ export class RiotAccountService {
               existingAccount.riotName !== data.riotName ||
               existingAccount.riotNameTag !== data.riotNameTag
             ) {
-              const [updated] = await tx
+              await tx
                 .update(riotAccount)
                 .set({
                   riotName: data.riotName,
                   riotNameTag: data.riotNameTag,
                   updateDate: new Date(),
                 })
-                .where(eq(riotAccount.puuid, data.puuid))
-                .returning();
-              return updated;
+                .where(eq(riotAccount.puuid, data.puuid));
+              return data.puuid;
             }
-            return existingAccount;
+            return null;
           }
 
           // 3. Insert: 계정이 없을 때만 수행 (시퀀스 증가)
           // 동시 업로드가 같은 신규 계정을 두고 경쟁하면 unique(puuid) 위반으로
           // 트랜잭션째 롤백되므로 DO NOTHING으로 무해화한다. 이때 못 넣은 행은
           // 상대 커밋 후 파사드의 puuid 재조회가 회수한다.
-          const [inserted] = await tx
+          await tx
             .insert(riotAccount)
             .values(data)
-            .onConflictDoNothing({ target: riotAccount.puuid })
-            .returning();
-          return inserted;
+            .onConflictDoNothing({ target: riotAccount.puuid });
+          return null;
         }),
       );
 
-      return results;
+      return results.filter((puuid): puuid is string => puuid !== null);
     } catch (error) {
       console.error('Error upserting RiotAccount', error);
       throw new SystemError('RiotAccount error while upserting', 500);

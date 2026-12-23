@@ -95,3 +95,52 @@ describe('후원 통지', () => {
     await expect(service.notifyDonation(donation)).resolves.toBeUndefined();
   });
 });
+
+describe('모집 시간 변경 통지', () => {
+  const notice = {
+    guildId: 'g1',
+    recruitId: 31,
+    title: '금요 정기 내전',
+    from: new Date('2026-12-18T11:00:00Z'),
+    to: null,
+    members: [{ discordMemberId: '42', timeConflicts: [] }],
+  };
+
+  test('바뀐 시각과 신청자를 봇의 /post-recruit-time으로 보낸다', async () => {
+    await service.notifyRecruitTime(notice);
+
+    expect(sentRequest()).toMatchObject({
+      url: 'http://127.0.0.1:19902/post-recruit-time',
+      body: { ...notice, from: '2026-12-18T11:00:00.000Z' },
+    });
+  });
+
+  test('봇이 꺼져 있어도 throw하지 않는다', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+    await expect(service.notifyRecruitTime(notice)).resolves.toBeUndefined();
+  });
+});
+
+describe('롤 계정 연동 통지', () => {
+  test('결과와 대상을 봇의 /post-riot-link로 보낸다', async () => {
+    await service.notifyRiotLink('verified', {
+      discordMemberId: '42',
+      riotName: 'Hide on bush',
+      riotTag: 'KR1',
+    });
+
+    expect(sentRequest()).toMatchObject({
+      url: 'http://127.0.0.1:19902/post-riot-link',
+      body: { result: 'verified', discordMemberId: '42', riotName: 'Hide on bush', riotTag: 'KR1' },
+    });
+  });
+
+  test('봇이 꺼져 있어도 throw하지 않는다', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+    await expect(
+      service.notifyRiotLink('expired', { discordMemberId: '42', riotName: 'a', riotTag: 'b' }),
+    ).resolves.toBeUndefined();
+  });
+});
