@@ -24,6 +24,7 @@ import adminDonationRoutes from './adminDonation.routes.js';
 import meRoutes from './me.routes.js';
 import adminRiotLinkRoutes from './adminRiotLink.routes.js';
 import riotLinkRoutes from './riotLink.routes.js';
+import recruitRoutes, { recruitScheduleRoutes } from './recruit.routes.js';
 
 const router: Router = Router();
 
@@ -95,6 +96,10 @@ router.use('/admin/donations', adminDonationRoutes);
 router.use('/me', meRoutes);
 
 router.use('/admin/riot-links', adminRiotLinkRoutes);
+
+router.use('/recruits', recruitRoutes);
+
+router.use('/recruit-schedules', recruitScheduleRoutes);
 
 // Test routes for error logging (개발 환경에서만)
 if (process.env.NODE_ENV === 'development') {

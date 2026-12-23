@@ -1,5 +1,6 @@
 import { tournamentService } from './tournament.service.js';
 import { DonationRecord } from '../types/donation.js';
+import { RecruitTimeNotice } from '../types/recruit.js';
 import { RiotLinkNotice } from '../types/riotLink.js';
 
 /**
@@ -87,6 +88,15 @@ export class BotNotifyService {
       await this.send('/post-riot-link', { result, ...notice });
     } catch (error) {
       console.error('[botNotify] 롤 계정 연동 통지 중 오류(무시):', error);
+    }
+  }
+
+  /** 모집 시작 시각 변경을 봇의 /post-recruit-time으로 보내 신청자들에게 DM을 보내게 한다. */
+  public async notifyRecruitTime(notice: RecruitTimeNotice): Promise<void> {
+    try {
+      await this.send('/post-recruit-time', notice);
+    } catch (error) {
+      console.error('[botNotify] 모집 시간 변경 통지 중 오류(무시):', error);
     }
   }
 }

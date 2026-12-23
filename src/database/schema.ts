@@ -15,8 +15,10 @@ import {
   index,
   uniqueIndex,
   serial,
+  date,
 } from 'drizzle-orm/pg-core';
 import { sql, relations } from 'drizzle-orm';
+import type { RecruitLogType } from '../types/recruit.js';
 
 export const guild = pgTable('guild', {
   id: varchar('id', { length: 128 }).primaryKey(),
@@ -975,6 +977,133 @@ export const post = pgTable('post', {
 export type Post = typeof post.$inferSelect;
 export type InsertPost = typeof post.$inferInsert;
 
+// ── MMR ──
+// mmr_match_results · mmr_user_summary · mmr_baselines는 gmok_mmr 레포의 마이그레이션이 관리한다.
+// 여기 정의는 백엔드가 읽고 쓰기 위한 것이라 이 레포 migrations에서 만들거나 바꾸지 않는다.
+const mmrNumber = (name: string) => numeric(name, { mode: 'number' });
+
+export const mmrMatchResult = pgTable(
+  'mmr_match_results',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    season: varchar('season', { length: 64 }).notNull(),
+    replayCode: varchar('replay_code', { length: 128 }).notNull(),
+    playerCode: varchar('player_code', { length: 64 }),
+    championId: varchar('champion_id', { length: 16 }),
+    team: varchar('team', { length: 8 }),
+    position: varchar('position', { length: 16 }).notNull(),
+    // 타임존 없는 컬럼에 UTC 벽시계 시각으로 저장한다(gmok_mmr 전체 계산과 같은 규칙).
+    playedAt: timestamp('played_at', { withTimezone: false }),
+    gameResult: integer('game_result').notNull(),
+    kills: integer('kills'),
+    deaths: integer('deaths'),
+    assists: integer('assists'),
+    gold: integer('gold'),
+    ccTime: integer('cc_time'),
+    gameDuration: mmrNumber('game_duration'),
+    damageToChampions: integer('damage_to_champions'),
+    damageTaken: integer('damage_taken'),
+    visionScore: integer('vision_score'),
+    visionBought: integer('vision_bought'),
+    pentaKills: integer('penta_kills'),
+    goldPerMin: mmrNumber('gold_per_min'),
+    dpm: mmrNumber('dpm'),
+    damageTakenPerMin: mmrNumber('damage_taken_per_min'),
+    ccTimePerMin: mmrNumber('cc_time_per_min'),
+    kda: mmrNumber('kda'),
+    damageTakenPerDeath: mmrNumber('damage_taken_per_death'),
+    damageDealtPerDeath: mmrNumber('damage_dealt_per_death'),
+    rawGameImpact: mmrNumber('raw_game_impact'),
+    gameImpact: mmrNumber('game_impact'),
+    gameImpactWinlossNorm: mmrNumber('game_impact_winloss_norm'),
+    gameNPersonContribution: mmrNumber('game_n_person_contribution'),
+    gameImpactVsOpponent: mmrNumber('game_impact_vs_opponent'),
+    preGamePosMmr: integer('pre_game_pos_mmr'),
+    expectedScore: mmrNumber('expected_score'),
+    actualScore: mmrNumber('actual_score'),
+    relativeFactor: mmrNumber('relative_factor'),
+    personalFactor: mmrNumber('personal_factor'),
+    finalFactor: mmrNumber('final_factor'),
+    mmrChange: integer('mmr_change'),
+    posCumulativeMmr: integer('pos_cumulative_mmr'),
+    totalMmr: integer('total_mmr'),
+    baselineSeason: varchar('baseline_season', { length: 64 }),
+    baselineVersion: varchar('baseline_version', { length: 64 }),
+    calculatedAt: timestamp('calculated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('uq_mmr_match_results_game_player').on(t.guildId, t.replayCode, t.playerCode),
+  ],
+);
+
+export const mmrUserSummary = pgTable(
+  'mmr_user_summary',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    season: varchar('season', { length: 64 }).notNull(),
+    playerCode: varchar('player_code', { length: 64 }).notNull(),
+    totalMmr: mmrNumber('total_mmr'),
+    totalGames: integer('total_games'),
+    overallWinrate: mmrNumber('overall_winrate'),
+    topMmr: mmrNumber('top_mmr'),
+    topWinrate: mmrNumber('top_winrate'),
+    topGames: integer('top_games'),
+    jugMmr: mmrNumber('jug_mmr'),
+    jugWinrate: mmrNumber('jug_winrate'),
+    jugGames: integer('jug_games'),
+    midMmr: mmrNumber('mid_mmr'),
+    midWinrate: mmrNumber('mid_winrate'),
+    midGames: integer('mid_games'),
+    adcMmr: mmrNumber('adc_mmr'),
+    adcWinrate: mmrNumber('adc_winrate'),
+    adcGames: integer('adc_games'),
+    supMmr: mmrNumber('sup_mmr'),
+    supWinrate: mmrNumber('sup_winrate'),
+    supGames: integer('sup_games'),
+    positionReport: jsonb('position_report').notNull().default({}),
+    calculatedAt: timestamp('calculated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('uq_mmr_user_summary_guild_player_season').on(t.guildId, t.playerCode, t.season),
+  ],
+);
+
+export const mmrBaselines = pgTable('mmr_baselines', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  season: varchar('season', { length: 64 }).notNull(),
+  baselineVersion: varchar('baseline_version', { length: 64 }).notNull(),
+  isActive: boolean('is_active').notNull().default(false),
+  mmrBaseline: jsonb('mmr_baseline').notNull(),
+  gameImpactBaseline: jsonb('game_impact_baseline').notNull(),
+  metadata: jsonb('metadata').notNull().default({}),
+  matchCount: integer('match_count'),
+  playerGameRowCount: integer('player_game_row_count'),
+  calculatedAt: timestamp('calculated_at', { withTimezone: true }),
+  savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** MMR 일일 배치 실행 기록. 마지막 done 행의 cutoff_to가 다음 구간의 시작이다. */
+export const mmrBatchRun = pgTable(
+  'mmr_batch_run',
+  {
+    id: serial('id').primaryKey(),
+    cutoffFrom: timestamp('cutoff_from', { withTimezone: true }).notNull(),
+    cutoffTo: timestamp('cutoff_to', { withTimezone: true }).notNull(),
+    status: varchar('status', { length: 16 }).notNull(), // running / done / aborted / seed
+    guildSeasons: integer('guild_seasons').notNull().default(0),
+    processedMatches: integer('processed_matches').notNull().default(0),
+    skippedMatches: jsonb('skipped_matches').notNull().default([]),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [index('idx_mmr_batch_run_status_cutoff').on(t.status, t.cutoffTo)],
+);
+
+export type MmrBatchRun = typeof mmrBatchRun.$inferSelect;
+
 export const donation = pgTable(
   'donation',
   {
@@ -1050,3 +1179,121 @@ export const riotPuuidMap = pgTable('riot_puuid_map', {
     .defaultNow()
     .$onUpdate(() => new Date()),
 });
+
+export const recruitSchedule = pgTable(
+  'recruit_schedule',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    title: varchar('title', { length: 30 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }).notNull(),
+    series: varchar('series', { length: 8 }).notNull(),
+    banPick: varchar('ban_pick', { length: 10 }).notNull(),
+    customSize: smallint('custom_size').notNull().default(10),
+    days: varchar('days', { length: 3 }).array().notNull(),
+    startTime: varchar('start_time', { length: 5 }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    isActive: boolean('is_active').notNull().default(true),
+    lastPostDate: date('last_post_date', { mode: 'string' }),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    isDeleted: boolean('is_deleted').notNull().default(false),
+  },
+  (t) => [index('idx_recruit_schedule_guild').on(t.guildId).where(sql`${t.isDeleted} = false`)],
+);
+
+export type RecruitSchedule = typeof recruitSchedule.$inferSelect;
+
+export const recruit = pgTable(
+  'recruit',
+  {
+    id: serial('id').primaryKey(),
+    guildId: varchar('guild_id', { length: 128 }).notNull(),
+    scheduleId: integer('schedule_id').references(() => recruitSchedule.id),
+    title: varchar('title', { length: 30 }).notNull(),
+    recruitType: varchar('recruit_type', { length: 8 }).notNull(),
+    positionMode: varchar('position_mode', { length: 8 }),
+    series: varchar('series', { length: 8 }),
+    banPick: varchar('ban_pick', { length: 10 }),
+    aramSize: smallint('aram_size'),
+    customSize: smallint('custom_size'),
+    startMode: varchar('start_mode', { length: 8 }).notNull(),
+    startDate: timestamp('start_date', { withTimezone: true }),
+    closeDate: timestamp('close_date', { withTimezone: true }).notNull(),
+    minTier: varchar('min_tier', { length: 16 }),
+    maxTier: varchar('max_tier', { length: 16 }),
+    prizeGiver: varchar('prize_giver', { length: 20 }),
+    prizeItem: varchar('prize_item', { length: 30 }),
+    waitOpen: boolean('wait_open').notNull().default(false),
+    entrySeq: integer('entry_seq').notNull().default(0),
+    confirmDate: timestamp('confirm_date', { withTimezone: true }),
+    endMatchId: varchar('end_match_id', { length: 255 }),
+    createdBy: varchar('created_by', { length: 64 }).notNull(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+    updateDate: timestamp('update_date', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    index('idx_recruit_guild_close').on(t.guildId, t.closeDate),
+    uniqueIndex('uq_recruit_end_match')
+      .on(t.endMatchId)
+      .where(sql`${t.endMatchId} IS NOT NULL`),
+  ],
+);
+
+export type Recruit = typeof recruit.$inferSelect;
+
+export const recruitEntry = pgTable(
+  'recruit_entry',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    memberId: varchar('member_id', { length: 64 }).notNull(),
+    lane: varchar('lane', { length: 4 }),
+    teamNo: smallint('team_no'),
+    seq: integer('seq').notNull(),
+    applyDate: timestamp('apply_date', { withTimezone: true }).notNull().defaultNow(),
+    cancelDate: timestamp('cancel_date', { withTimezone: true }),
+    cancelReason: varchar('cancel_reason', { length: 50 }),
+    cancelledBy: varchar('cancelled_by', { length: 64 }),
+  },
+  (t) => [
+    uniqueIndex('uq_recruit_entry_active_member')
+      .on(t.recruitId, t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+    index('idx_recruit_entry_active_member')
+      .on(t.memberId)
+      .where(sql`${t.cancelDate} IS NULL`),
+  ],
+);
+
+export type RecruitEntry = typeof recruitEntry.$inferSelect;
+
+export const recruitLog = pgTable(
+  'recruit_log',
+  {
+    id: serial('id').primaryKey(),
+    recruitId: integer('recruit_id')
+      .notNull()
+      .references(() => recruit.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 16 }).$type<RecruitLogType>().notNull(),
+    actorMemberId: varchar('actor_member_id', { length: 64 }),
+    targetMemberId: varchar('target_member_id', { length: 64 }),
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    createDate: timestamp('create_date', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_recruit_log_recruit').on(t.recruitId, t.id)],
+);
+
+export type InsertRecruitLog = typeof recruitLog.$inferInsert;

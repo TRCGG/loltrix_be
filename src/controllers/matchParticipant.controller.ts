@@ -15,6 +15,7 @@ import { systemConfigService } from '../services/systemConfig.service.js';
 import { riotLinkService } from '../services/riotLink.service.js';
 import { AuthRequest } from '../middlewares/authHandler.js';
 import { scopeFromQuery } from '../types/matchScope.js';
+import { BusinessError } from '../types/error.js';
 
 const formatMember = (members: any[]) => {
   return members.map((member) => ({
@@ -149,10 +150,15 @@ export const getMatchDashboard = async (
       matchParticipantService.getMostPicks(playerCode, lolSeason, guildId, 1, 10, undefined, scope),
       matchParticipantService.getSynergisticTeammates(playerCode, lolSeason, guildId, scope),
       // 티어는 부가 정보라 실패해도 전적은 보여 준다.
-      riotLinkService.rankForAccount(playerCode).catch((error) => {
-        console.error('Error retrieving riot link rank for dashboard:', error);
-        return null;
-      }),
+      riotLinkService
+        .rankForAccount(playerCode, {
+          riotName: members[0].riotName,
+          riotTag: members[0].riotNameTag,
+        })
+        .catch((error) => {
+          console.error('Error retrieving riot link rank for dashboard:', error);
+          return null;
+        }),
     ]);
 
     return res.status(200).json({
@@ -332,6 +338,10 @@ export const deleteMatch = async (req: AuthRequest, res: Response<MatchResponse<
       data: deletedMatch,
     });
   } catch (error) {
+    // 봇·프론트는 에러 본문의 message를 그대로 보여준다.
+    if (error instanceof BusinessError) {
+      return res.status(error.status).json({ status: 'error', message: error.message, data: null });
+    }
     console.error('Error deleting match:', error);
     return res.status(500).json({
       status: 'error',
